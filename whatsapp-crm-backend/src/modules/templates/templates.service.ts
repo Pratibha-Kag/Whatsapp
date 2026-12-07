@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient, TemplateStatus } from '@prisma/client';
+import type { Prisma, PrismaClient, TemplateCategory, TemplateStatus } from '@prisma/client';
 import { ACTIVE_ROLES, type ActiveRole } from '../../common/constants/roles';
 import { BadRequestError, ConflictError, NotFoundError } from '../../common/errors/AppError';
 import { MetaGraphClient } from '../../common/services/metaGraphClient';
@@ -23,6 +23,19 @@ function mapMetaTemplateStatus(metaStatus: string | undefined): TemplateStatus {
   if (s === 'APPROVED') return 'Approved';
   if (s === 'REJECTED' || s === 'DISABLED') return 'Rejected';
   return 'Pending';
+}
+
+function mapMetaTemplateCategory(metaCat: string | undefined): TemplateCategory {
+  const c = (metaCat || '').toUpperCase();
+  if (c === 'UTILITY') return 'Utility';
+  if (c === 'AUTHENTICATION') return 'Authentication';
+  return 'Marketing';
+}
+
+function formatTemplateTitle(name: string): string {
+  return name
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 export class TemplatesService {
@@ -163,14 +176,12 @@ export class TemplatesService {
         where: { customerId: tpl.customerId, channelType: 'WhatsApp', status: 'connected' },
       });
 
-      if (channel?.wabaId) {
-        let accessToken = this.env.META_SYSTEM_USER_TOKEN || null;
-        if (channel.accessTokenEncrypted) {
-          try {
-            accessToken = decryptSecret(channel.accessTokenEncrypted, this.env);
-          } catch {
-            // Keep env fallback if decryption fails
-          }
+      if (channel?.wabaId && channel.accessTokenEncrypted) {
+        let accessToken: string | null = null;
+        try {
+          accessToken = decryptSecret(channel.accessTokenEncrypted, this.env);
+        } catch {
+          accessToken = null;
         }
 
         if (accessToken) {
@@ -218,21 +229,21 @@ export class TemplatesService {
       where: { customerId, channelType: 'WhatsApp', status: 'connected' },
     });
 
-    if (!channel?.wabaId) {
-      throw new BadRequestError('WhatsApp Business WABA ID is not connected for this workspace');
+    if (!channel?.wabaId || !channel.accessTokenEncrypted) {
+      throw new BadRequestError(
+        'WhatsApp Cloud API (WABA ID & Access Token) is not connected for this workspace'
+      );
     }
 
-    let accessToken = this.env.META_SYSTEM_USER_TOKEN || null;
-    if (channel.accessTokenEncrypted) {
-      try {
-        accessToken = decryptSecret(channel.accessTokenEncrypted, this.env);
-      } catch {
-        accessToken = this.env.META_SYSTEM_USER_TOKEN || null;
-      }
+    let accessToken: string | null = null;
+    try {
+      accessToken = decryptSecret(channel.accessTokenEncrypted, this.env);
+    } catch {
+      accessToken = null;
     }
 
     if (!accessToken) {
-      throw new BadRequestError('WhatsApp Cloud API access token is missing');
+      throw new BadRequestError('Failed to decrypt workspace WhatsApp Cloud API access token');
     }
 
     const remoteTemplates = await this.metaClient.listWhatsAppTemplates({
@@ -240,27 +251,76 @@ export class TemplatesService {
       accessToken,
     });
 
-    let updatedCount = 0;
+    let createdTemplates = 0;
+    let updatedTemplates = 0;
+
     for (const remote of remoteTemplates) {
       const status = mapMetaTemplateStatus(remote.status);
-      const res = await prisma.whatsAppTemplate.updateMany({
+      const category = mapMetaTemplateCategory(remote.category);
+      const components = Array.isArray(remote.components) ? remote.components : [];
+      const headerComp = components.find((c) => c.type?.toUpperCase() === 'HEADER');
+      const bodyComp = components.find((c) => c.type?.toUpperCase() === 'BODY');
+      const footerComp = components.find((c) => c.type?.toUpperCase() === 'FOOTER');
+      const buttonsComp = components.find((c) => c.type?.toUpperCase() === 'BUTTONS');
+
+      const bodyText = bodyComp?.text || `Template: ${remote.name}`;
+      const headerJson = headerComp
+        ? ({ format: headerComp.format || 'TEXT', text: headerComp.text || '' } as Prisma.InputJsonValue)
+        : undefined;
+      const buttonsJson = Array.isArray(buttonsComp?.buttons)
+        ? (buttonsComp.buttons as Prisma.InputJsonValue)
+        : undefined;
+
+      const existing = await prisma.whatsAppTemplate.findFirst({
         where: {
           customerId,
           name: remote.name,
           language: remote.language,
-          deletedAt: null,
         },
-        data: {
-          status,
-          metaTemplateId: remote.id,
-        },
+        select: { id: true },
       });
-      updatedCount += res.count;
+
+      if (existing) {
+        await prisma.whatsAppTemplate.update({
+          where: { id: existing.id },
+          data: {
+            metaTemplateId: remote.id,
+            category,
+            status,
+            ...(headerJson !== undefined ? { header: headerJson } : {}),
+            body: bodyText,
+            footer: footerComp?.text ?? null,
+            ...(buttonsJson !== undefined ? { buttons: buttonsJson } : {}),
+            rejectionReason: remote.rejected_reason ?? null,
+            deletedAt: null,
+          },
+        });
+        updatedTemplates += 1;
+      } else {
+        await prisma.whatsAppTemplate.create({
+          data: {
+            customerId,
+            metaTemplateId: remote.id,
+            name: remote.name,
+            title: formatTemplateTitle(remote.name),
+            category,
+            language: remote.language,
+            status,
+            ...(headerJson !== undefined ? { header: headerJson } : {}),
+            body: bodyText,
+            footer: footerComp?.text ?? null,
+            ...(buttonsJson !== undefined ? { buttons: buttonsJson } : {}),
+            rejectionReason: remote.rejected_reason ?? null,
+          },
+        });
+        createdTemplates += 1;
+      }
     }
 
     return {
       syncedFromMeta: remoteTemplates.length,
-      updatedTemplates: updatedCount,
+      createdTemplates,
+      updatedTemplates,
     };
   }
 

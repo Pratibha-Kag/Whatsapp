@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { ACTIVE_ROLES, type ActiveRole } from '../../common/constants/roles';
 import { BadRequestError, NotFoundError } from '../../common/errors/AppError';
-import { encryptSecret } from '../../common/utils/crypto';
+import { decryptSecret, encryptSecret } from '../../common/utils/crypto';
 import { getPrismaClient } from '../../config/database';
 import { getEnv, type AppEnv } from '../../config/env';
 import type { AutomationsService } from '../automations/automations.service';
@@ -86,10 +86,22 @@ export class IntegrationsService {
   }
 
   // --- Lead Sources ---
+  private decryptSourceCredentials(credentialsEncrypted: unknown): Record<string, string> {
+    if (!credentialsEncrypted || typeof credentialsEncrypted !== 'object') return {};
+    const cipher = (credentialsEncrypted as { encrypted?: unknown }).encrypted;
+    if (typeof cipher !== 'string' || !cipher) return {};
+    try {
+      const parsed = JSON.parse(decryptSecret(cipher, this.env));
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  }
+
   async listLeadSources(actor: IntegrationActorContext) {
     const prisma = this.getPrisma();
     const customerId = this.requireCustomerId(actor);
-    return prisma.leadSource.findMany({
+    const rows = await prisma.leadSource.findMany({
       where: { customerId },
       select: {
         id: true,
@@ -101,11 +113,17 @@ export class IntegrationsService {
         receivedCount: true,
         lastSyncAt: true,
         lastTestStatus: true,
+        credentialsEncrypted: true,
         fieldMapping: true,
         updatedAt: true,
       },
       orderBy: { name: 'asc' },
     });
+
+    return rows.map(({ credentialsEncrypted, ...rest }) => ({
+      ...rest,
+      hasCredentials: Boolean(credentialsEncrypted),
+    }));
   }
 
   async upsertLeadSource(
@@ -479,15 +497,18 @@ export class IntegrationsService {
       throw new NotFoundError('Google Sheets lead source is not configured for this workspace');
     }
 
+    const creds = this.decryptSourceCredentials(source.credentialsEncrypted);
     const mapping = (source.fieldMapping && typeof source.fieldMapping === 'object'
       ? source.fieldMapping
       : {}) as Record<string, string>;
-    const spreadsheetId = mapping.spreadsheetId || mapping._spreadsheetId;
-    const sheetName = mapping.sheetName || mapping._sheetName || 'Sheet1';
-    const apiKey = this.env.GOOGLE_SHEETS_API_KEY;
+    const spreadsheetId = mapping.spreadsheetId || mapping._spreadsheetId || creds.spreadsheetId;
+    const sheetName = mapping.sheetName || mapping._sheetName || creds.sheetName || 'Sheet1';
+    const apiKey = creds.apiKey || creds.googleSheetsApiKey;
 
     if (!apiKey) {
-      throw new BadRequestError('GOOGLE_SHEETS_API_KEY is not configured in backend .env');
+      throw new BadRequestError(
+        'Google Sheets API Key is not configured in this workspace (save it in Lead Sources -> Google Sheets)'
+      );
     }
     if (!spreadsheetId) {
       throw new BadRequestError('Spreadsheet ID is not configured in Google Sheets mapping');

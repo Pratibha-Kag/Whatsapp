@@ -2119,11 +2119,44 @@ const useAppStore = create((set, get) => {
                 ? `?customerId=${encodeURIComponent(customerId)}`
                 : '';
             const res = await apiRequest(`/lead-sources${query}`);
-            const items = Array.isArray(res?.data) ? res.data.map((s) => ({
+            const apiItems = Array.isArray(res?.data) ? res.data.map((s) => ({
                 ...s,
                 id: s.sourceKey || s.id,
+                config: {},
+                hasCredentials: Boolean(s.hasCredentials),
                 lastSync: s.lastSyncAt ? new Date(s.lastSyncAt).toLocaleString() : 'Never',
             })) : [];
+            const byId = new Map(apiItems.map((s) => [s.id, s]));
+            const baseSkeletons = mockLeadSources
+                .filter((s) => s.id !== 'website_forms')
+                .map((src) => {
+                    const remote = byId.get(src.id);
+                    if (remote) {
+                        return {
+                            ...src,
+                            ...remote,
+                            config: {},
+                            fieldMapping: remote.fieldMapping || src.fieldMapping,
+                        };
+                    }
+                    return {
+                        ...src,
+                        connected: false,
+                        enabled: false,
+                        receivedCount: 0,
+                        lastSync: 'Never',
+                        lastTestStatus: 'Not configured',
+                        hasCredentials: false,
+                        config: {},
+                        fieldMapping: { ...src.fieldMapping },
+                    };
+                });
+            apiItems.forEach((remote) => {
+                if (!baseSkeletons.some((s) => s.id === remote.id)) {
+                    baseSkeletons.push(remote);
+                }
+            });
+            const items = baseSkeletons;
             const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId || 'default';
             set((state) => ({
                 leadSources: items,
@@ -2141,13 +2174,21 @@ const useAppStore = create((set, get) => {
                 const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
                     ? `?customerId=${encodeURIComponent(resolvedTenant)}`
                     : '';
+                const rawCreds = {
+                    ...(updates.config && typeof updates.config === 'object' ? updates.config : {}),
+                    ...(updates.credentials && typeof updates.credentials === 'object' ? updates.credentials : {}),
+                };
+                const filteredCreds = Object.fromEntries(
+                    Object.entries(rawCreds).filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '')
+                );
+                const hasCredPayload = Object.keys(filteredCreds).length > 0;
                 const res = await apiRequest(`/lead-sources/${encodeURIComponent(sourceId)}${query}`, {
                     method: 'PUT',
                     body: {
                         ...(updates.name !== undefined ? { name: updates.name } : {}),
                         ...(updates.connected !== undefined ? { connected: updates.connected } : {}),
                         ...(updates.enabled !== undefined ? { enabled: updates.enabled } : {}),
-                        ...(updates.config !== undefined ? { credentials: updates.config } : {}),
+                        ...(hasCredPayload ? { credentials: filteredCreds } : {}),
                         ...(updates.fieldMapping !== undefined ? { fieldMapping: updates.fieldMapping } : {}),
                     },
                 });
@@ -2156,13 +2197,15 @@ const useAppStore = create((set, get) => {
                     const normalized = {
                         ...updated,
                         id: updated.sourceKey || updated.id,
+                        config: {},
+                        hasCredentials: Boolean(updated.hasCredentials || hasCredPayload),
                         lastSync: updated.lastSyncAt ? new Date(updated.lastSyncAt).toLocaleString() : 'Never',
                     };
                     set((state) => {
-                        const prev = state.leadSourcesByCustomer[resolvedTenant] || [];
+                        const prev = state.leadSourcesByCustomer[resolvedTenant] || state.leadSources || [];
                         const exists = prev.some((s) => s.id === normalized.id);
                         const nextList = exists
-                            ? prev.map((s) => (s.id === normalized.id ? normalized : s))
+                            ? prev.map((s) => (s.id === normalized.id ? { ...s, ...normalized } : s))
                             : [...prev, normalized];
                         return {
                             leadSources: nextList,

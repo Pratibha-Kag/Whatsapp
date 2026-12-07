@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { createApp } from './app';
 import { MetaGraphClient } from './common/services/metaGraphClient';
+import { decryptSecret } from './common/utils/crypto';
 import { disconnectDatabase, getPrismaClient } from './config/database';
 import { getEnv } from './config/env';
 import { createLogger } from './config/logger';
@@ -58,19 +59,45 @@ webhooksService.setInboundMessageHandler(async (payload) => {
 
 webhooksService.setMetaLeadGenHandler(async (leadGen) => {
   const prisma = getPrismaClient();
-  const ws = leadGen.pageId
-    ? await prisma.metaAdsWorkspace.findFirst({
-        where: { pageName: { not: null } },
-        select: { customerId: true },
-      })
-    : await prisma.metaAdsWorkspace.findFirst({
-        where: { connected: true },
-        select: { customerId: true },
-      });
-  if (!ws) return;
+  const metaSources = await prisma.leadSource.findMany({
+    where: { sourceKey: 'meta_ads', enabled: true },
+  });
 
-  const creds = await whatsappDispatch.resolveWorkspaceCredentials(ws.customerId);
-  const accessToken = creds?.accessToken || env.META_SYSTEM_USER_TOKEN;
+  let targetCustomerId: string | null = null;
+  let accessToken: string | null = null;
+
+  for (const src of metaSources) {
+    let creds: { accessToken?: string; pageId?: string } = {};
+    if (src.credentialsEncrypted && typeof src.credentialsEncrypted === 'object') {
+      const cipher = (src.credentialsEncrypted as { encrypted?: unknown }).encrypted;
+      if (typeof cipher === 'string' && cipher) {
+        try {
+          creds = JSON.parse(decryptSecret(cipher, env)) as {
+            accessToken?: string;
+            pageId?: string;
+          };
+        } catch {
+          creds = {};
+        }
+      }
+    }
+    const mapping =
+      src.fieldMapping && typeof src.fieldMapping === 'object'
+        ? (src.fieldMapping as { pageId?: string })
+        : {};
+    const configuredPageId = creds.pageId || mapping.pageId;
+    if (!leadGen.pageId || !configuredPageId || configuredPageId === leadGen.pageId) {
+      targetCustomerId = src.customerId;
+      accessToken = creds.accessToken || null;
+      break;
+    }
+  }
+
+  if (!targetCustomerId) return;
+  if (!accessToken) {
+    const creds = await whatsappDispatch.resolveWorkspaceCredentials(targetCustomerId);
+    accessToken = creds?.accessToken || null;
+  }
   if (!accessToken) return;
 
   const details = await metaClient.fetchMetaLeadGenDetails({
@@ -95,7 +122,7 @@ webhooksService.setMetaLeadGenHandler(async (leadGen) => {
   const email = fieldMap.get('email') || null;
 
   await ingestService.processInboundEvent({
-    customerId: ws.customerId,
+    customerId: targetCustomerId,
     dto: {
       externalEventId: `meta_leadgen_${leadGen.leadgenId}`,
       eventType: 'lead.created',

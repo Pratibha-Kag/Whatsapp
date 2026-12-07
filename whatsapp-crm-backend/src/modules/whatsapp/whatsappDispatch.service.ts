@@ -61,44 +61,19 @@ export class WhatsAppDispatchService {
       orderBy: { updatedAt: 'desc' },
     });
 
-    if (account) {
-      let accessToken: string | null = null;
-      if (account.accessTokenEncrypted) {
-        try {
-          accessToken = decryptSecret(account.accessTokenEncrypted, this.env);
-        } catch {
-          accessToken = null;
+    if (account && account.accessTokenEncrypted && account.phoneNumberId) {
+      try {
+        const accessToken = decryptSecret(account.accessTokenEncrypted, this.env);
+        if (accessToken) {
+          return {
+            channelAccountId: account.id,
+            phoneNumberId: account.phoneNumberId,
+            wabaId: account.wabaId ?? null,
+            accessToken,
+          };
         }
-      }
-      if (!accessToken) {
-        accessToken = this.env.META_SYSTEM_USER_TOKEN || null;
-      }
-
-      const phoneNumberId =
-        account.phoneNumberId || this.env.META_DEFAULT_PHONE_NUMBER_ID || null;
-
-      if (accessToken && phoneNumberId) {
-        return {
-          channelAccountId: account.id,
-          phoneNumberId,
-          wabaId: account.wabaId ?? null,
-          accessToken,
-        };
-      }
-    }
-
-    if (this.env.META_SYSTEM_USER_TOKEN && this.env.META_DEFAULT_PHONE_NUMBER_ID) {
-      const fallbackAccount = await prisma.channelAccount.findFirst({
-        where: { customerId, channelType: 'WhatsApp' },
-        select: { id: true, wabaId: true },
-      });
-      if (fallbackAccount) {
-        return {
-          channelAccountId: fallbackAccount.id,
-          phoneNumberId: this.env.META_DEFAULT_PHONE_NUMBER_ID,
-          wabaId: fallbackAccount.wabaId ?? null,
-          accessToken: this.env.META_SYSTEM_USER_TOKEN,
-        };
+      } catch {
+        return null;
       }
     }
 

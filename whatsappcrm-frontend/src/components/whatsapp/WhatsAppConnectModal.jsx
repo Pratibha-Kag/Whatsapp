@@ -100,8 +100,8 @@ const WhatsAppConnectModal = () => {
                             <div>
                                 <h2 className="text-base font-bold text-white tracking-tight">Connect WhatsApp Account</h2>
                                 <p className="text-xs text-slate-400 flex items-center gap-1.5">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
-                                    Simulated Integration Sandbox
+                                    <span className={`w-1.5 h-1.5 rounded-full ${apiMode ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}`}></span>
+                                    {apiMode ? 'Meta WhatsApp Cloud API' : 'Simulated Integration Sandbox'}
                                 </p>
                             </div>
                         </div>
@@ -114,29 +114,31 @@ const WhatsAppConnectModal = () => {
                         </button>
                     </div>
 
-                    {/* Method Switcher Tabs */}
-                    <div className="flex border-b border-[#2D333B] bg-[#111318] px-5 pt-3">
-                        <button
-                            onClick={() => setConnectMethod('qr')}
-                            className={`flex items-center gap-2 pb-3 px-3 text-xs font-bold border-b-2 transition-all ${
-                                connectMethod === 'qr'
-                                    ? 'border-[#8B5CF6] text-white'
-                                    : 'border-transparent text-slate-400 hover:text-slate-200'
-                            }`}
-                        >
-                            <QrCode size={16} /> QR Code Pair
-                        </button>
-                        <button
-                            onClick={() => setConnectMethod('phone')}
-                            className={`flex items-center gap-2 pb-3 px-3 text-xs font-bold border-b-2 transition-all ${
-                                connectMethod === 'phone'
-                                    ? 'border-[#8B5CF6] text-white'
-                                    : 'border-transparent text-slate-400 hover:text-slate-200'
-                            }`}
-                        >
-                            <Phone size={16} /> Phone Number Verification
-                        </button>
-                    </div>
+                    {/* Method Switcher Tabs (demo mode only; API mode uses Cloud API credentials) */}
+                    {!apiMode && (
+                        <div className="flex border-b border-[#2D333B] bg-[#111318] px-5 pt-3">
+                            <button
+                                onClick={() => setConnectMethod('qr')}
+                                className={`flex items-center gap-2 pb-3 px-3 text-xs font-bold border-b-2 transition-all ${
+                                    connectMethod === 'qr'
+                                        ? 'border-[#8B5CF6] text-white'
+                                        : 'border-transparent text-slate-400 hover:text-slate-200'
+                                }`}
+                            >
+                                <QrCode size={16} /> QR Code Pair
+                            </button>
+                            <button
+                                onClick={() => setConnectMethod('phone')}
+                                className={`flex items-center gap-2 pb-3 px-3 text-xs font-bold border-b-2 transition-all ${
+                                    connectMethod === 'phone'
+                                        ? 'border-[#8B5CF6] text-white'
+                                        : 'border-transparent text-slate-400 hover:text-slate-200'
+                                }`}
+                            >
+                                <Phone size={16} /> Phone Number Verification
+                            </button>
+                        </div>
+                    )}
 
                     {/* Body Content */}
                     <div className="p-6 space-y-5">
@@ -260,8 +262,17 @@ const WhatsAppConnectModal = () => {
                     {/* Modal Footer */}
                     <div className="p-5 border-t border-[#2D333B] bg-[#16181D] flex items-center justify-between">
                         <span className="text-[11px] text-slate-500 font-medium flex items-center gap-1.5">
-                            <Sparkles size={13} className="text-[#8B5CF6]" />
-                            Demo Sandbox Mode
+                            {apiMode ? (
+                                <>
+                                    <ShieldCheck size={13} className="text-emerald-400" />
+                                    AES-256-GCM Encrypted
+                                </>
+                            ) : (
+                                <>
+                                    <Sparkles size={13} className="text-[#8B5CF6]" />
+                                    Demo Sandbox Mode
+                                </>
+                            )}
                         </span>
                         <div className="flex gap-2">
                             <button
@@ -281,7 +292,7 @@ const WhatsAppConnectModal = () => {
                                         <Loader2 size={14} className="animate-spin" /> Connecting...
                                     </>
                                 ) : (
-                                    'Simulate Connection'
+                                    apiMode ? 'Connect WhatsApp' : 'Simulate Connection'
                                 )}
                             </button>
                         </div>

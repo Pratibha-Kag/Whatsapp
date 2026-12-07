@@ -27,6 +27,13 @@ export interface MetaTemplateSummary {
   language: string;
   status: string;
   category: string;
+  rejected_reason?: string;
+  components?: Array<{
+    type: string;
+    format?: string;
+    text?: string;
+    buttons?: unknown[];
+  }>;
 }
 
 export class MetaGraphError extends Error {
@@ -198,7 +205,9 @@ export class MetaGraphClient {
     accessToken: string;
   }): Promise<MetaTemplateSummary[]> {
     const res = await this.requestJson<{ data?: MetaTemplateSummary[] }>(
-      this.buildUrl(`/${params.wabaId}/message_templates?limit=100`),
+      this.buildUrl(
+        `/${params.wabaId}/message_templates?fields=id,name,language,status,category,components,rejected_reason&limit=100`
+      ),
       params.accessToken,
       { method: 'GET' }
     );

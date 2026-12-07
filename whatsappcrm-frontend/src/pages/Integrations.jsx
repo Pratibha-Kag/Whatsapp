@@ -4,11 +4,21 @@ import { QRCodeSVG } from 'qrcode.react';
 import useWhatsAppStore from '../store/useWhatsAppStore';
 import useAppStore from '../store/useStore';
 import { resolveScopedCustomerId } from '../lib/crmUtils';
+import { isApiAuthEnabled } from '../services/api';
+import WhatsAppConnectModal from '../components/whatsapp/WhatsAppConnectModal';
+import WhatsAppDisconnectModal from '../components/whatsapp/WhatsAppDisconnectModal';
 import { toast } from '../components/ui/Toast';
 
 const Integrations = () => {
     const { role, user, selectedAccount } = useAppStore();
-    const { getAccountForCustomer, connectAccount, disconnectAccount } = useWhatsAppStore();
+    const {
+        getAccountForCustomer,
+        connectAccount,
+        disconnectAccount,
+        setIsConnectModalOpen,
+        setIsDisconnectModalOpen,
+    } = useWhatsAppStore();
+    const apiMode = isApiAuthEnabled();
     const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, 'cust-001', user);
     const waAccount = getAccountForCustomer(scopedTenantId);
     const waConnected = Boolean(waAccount?.connected);
@@ -75,12 +85,18 @@ const Integrations = () => {
                         <div className="space-y-4 mt-auto">
                             <div className="bg-[#111318] border border-[#2D333B] rounded-xl p-3 px-4">
                                 <span className="text-[10px] text-slate-500 font-bold uppercase tracking-widest block mb-1">Phone Number</span>
-                                <span className="text-[13px] font-bold text-slate-200">+1 (555) 019-2834</span>
+                                <span className="text-[13px] font-bold text-slate-200">
+                                    {waAccount?.phone || waAccount?.businessName || 'Connected'}
+                                </span>
                             </div>
                             <button
                                 onClick={() => {
-                                    disconnectAccount(scopedTenantId);
-                                    toast.info('WhatsApp Business Account disconnected.');
+                                    if (apiMode) {
+                                        setIsDisconnectModalOpen(true);
+                                    } else {
+                                        disconnectAccount(scopedTenantId);
+                                        toast.info('WhatsApp Business Account disconnected.');
+                                    }
                                 }}
                                 className="h-11 w-full bg-transparent text-white rounded-xl text-[11px] font-bold uppercase tracking-widest hover:bg-[#2D333B] transition-colors border border-[#2D333B] max-sm:bg-rose-50/95 max-sm:!text-rose-700 max-sm:!border-rose-300 max-sm:hover:bg-rose-100 max-sm:shadow-sm flex items-center justify-center gap-2"
                             >
@@ -91,17 +107,21 @@ const Integrations = () => {
                     ) : (
                         <button 
                             onClick={() => {
-                                connectAccount({
-                                    businessName: selectedAccount?.companyName || 'WhatsApp Business Cloud',
-                                    phone: selectedAccount?.whatsappNumber || '+1 (555) 210-8840',
-                                    channelType: 'WhatsApp Cloud API (Embedded Signup)',
-                                }, scopedTenantId);
-                                toast.success('WhatsApp Business Account connected via Embedded Signup.');
+                                if (apiMode) {
+                                    setIsConnectModalOpen(true);
+                                } else {
+                                    connectAccount({
+                                        businessName: selectedAccount?.companyName || 'WhatsApp Business Cloud',
+                                        phone: selectedAccount?.whatsappNumber || '+1 (555) 210-8840',
+                                        channelType: 'WhatsApp Cloud API (Embedded Signup)',
+                                    }, scopedTenantId);
+                                    toast.success('WhatsApp Business Account connected via Embedded Signup.');
+                                }
                             }}
                             className="h-11 w-full bg-[#0085F5] text-white rounded-xl text-[11px] font-bold uppercase tracking-widest hover:bg-[#0070D0] transition-colors flex items-center justify-center gap-2 mt-auto shadow-sm"
                         >
                             <Link2 size={14} />
-                            Connect via Embedded Signup
+                            {apiMode ? 'Connect WhatsApp Cloud API' : 'Connect via Embedded Signup'}
                         </button>
                     )}
                 </div>
@@ -346,6 +366,9 @@ const Integrations = () => {
                     </div>
                 </div>
             )}
+
+            <WhatsAppConnectModal />
+            <WhatsAppDisconnectModal />
         </div>
     );
 };

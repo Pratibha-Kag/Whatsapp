@@ -13,8 +13,11 @@ import {
     Bot,
     RefreshCw,
     Save,
+    Copy,
     CopyCheck,
     ChevronDown,
+    ShieldCheck,
+    KeyRound,
 } from 'lucide-react';
 import { FaFacebook, FaGoogle } from 'react-icons/fa';
 import { Link } from 'react-router-dom';
@@ -79,6 +82,7 @@ const LeadSourceHub = ({
 }) => {
     const {
         role,
+        user,
         selectedAccount,
         customers,
         users = [],
@@ -95,12 +99,19 @@ const LeadSourceHub = ({
         updateLeadAutomationConfig,
     } = useAppStore();
 
+    const apiMode = isApiAuthEnabled();
+    const resolvedSubtitle =
+        apiMode && pageSubtitle.includes('(Frontend Demo)')
+            ? 'Connect ad networks & spreadsheets into customer CRM pipelines with workspace-encrypted credentials.'
+            : pageSubtitle;
     const isSuperAdmin = normalizeRoleKey(role) === 'SUPER_ADMIN';
     const rolePath = getRolePath(role);
     const defaultCustomerId =
-        selectedAccount?.id && selectedAccount.id !== 'platform'
-            ? selectedAccount.id
-            : customers[0]?.id || 'cust-001';
+        !isSuperAdmin && user?.customerId
+            ? user.customerId
+            : selectedAccount?.id && selectedAccount.id !== 'platform'
+                ? selectedAccount.id
+                : customers[0]?.id || 'cust-001';
 
     const [activeSourceId, setActiveSourceId] = useState(initialSourceId);
     // Website & Landing Forms excluded from visible sources (outside current client-approved scope)
@@ -108,6 +119,14 @@ const LeadSourceHub = ({
     const activeSource = visibleSources.find((s) => s.id === activeSourceId) || visibleSources[0];
 
     const [configDraft, setConfigDraft] = useState(activeSource?.config || {});
+    const [credentialsDraft, setCredentialsDraft] = useState({
+        apiKey: '',
+        spreadsheetId: '',
+        sheetName: 'Sheet1',
+        webhookKey: '',
+        pageId: '',
+        accessToken: '',
+    });
     const [mappingDraft, setMappingDraft] = useState(activeSource?.fieldMapping || {});
     const [testingId, setTestingId] = useState(null);
 
@@ -148,7 +167,21 @@ const LeadSourceHub = ({
     useEffect(() => {
         if (activeSource) {
             setConfigDraft(activeSource.config || {});
-            setMappingDraft(activeSource.fieldMapping || {});
+            const rawMapping = activeSource.fieldMapping || {};
+            const cleanedMapping = Object.fromEntries(
+                Object.entries(rawMapping).filter(
+                    ([k]) => !k.startsWith('_') && !['pageId', 'spreadsheetId', 'sheetName'].includes(k)
+                )
+            );
+            setMappingDraft(cleanedMapping);
+            setCredentialsDraft({
+                apiKey: '',
+                spreadsheetId: rawMapping._spreadsheetId || rawMapping.spreadsheetId || '',
+                sheetName: rawMapping._sheetName || rawMapping.sheetName || 'Sheet1',
+                webhookKey: '',
+                pageId: rawMapping.pageId || rawMapping._pageId || '',
+                accessToken: '',
+            });
         }
     }, [activeSourceId, activeSource]);
 
@@ -156,6 +189,60 @@ const LeadSourceHub = ({
         e.preventDefault();
         if (!activeSource) return;
         try {
+            if (apiMode) {
+                const nextMapping = { ...mappingDraft };
+                const credsPayload = {};
+
+                if (activeSource.id === 'google_sheets') {
+                    if (credentialsDraft.spreadsheetId.trim()) {
+                        nextMapping._spreadsheetId = credentialsDraft.spreadsheetId.trim();
+                    }
+                    if (credentialsDraft.sheetName.trim()) {
+                        nextMapping._sheetName = credentialsDraft.sheetName.trim();
+                    }
+                    if (credentialsDraft.apiKey.trim()) {
+                        credsPayload.apiKey = credentialsDraft.apiKey.trim();
+                        if (nextMapping._spreadsheetId) {
+                            credsPayload.spreadsheetId = nextMapping._spreadsheetId;
+                        }
+                        if (nextMapping._sheetName) {
+                            credsPayload.sheetName = nextMapping._sheetName;
+                        }
+                    }
+                } else if (activeSource.id === 'google_ads') {
+                    if (credentialsDraft.webhookKey.trim()) {
+                        credsPayload.webhookKey = credentialsDraft.webhookKey.trim();
+                    }
+                } else if (activeSource.id === 'meta_ads') {
+                    if (credentialsDraft.pageId.trim()) {
+                        nextMapping.pageId = credentialsDraft.pageId.trim();
+                    }
+                    if (credentialsDraft.accessToken.trim()) {
+                        credsPayload.accessToken = credentialsDraft.accessToken.trim();
+                        if (nextMapping.pageId) {
+                            credsPayload.pageId = nextMapping.pageId;
+                        }
+                    }
+                }
+
+                const hasSecret = Object.keys(credsPayload).length > 0;
+                await updateLeadSource(
+                    activeSource.id,
+                    {
+                        ...(hasSecret ? { credentials: credsPayload, connected: true, enabled: true } : {}),
+                        fieldMapping: nextMapping,
+                    },
+                    targetCustomerId
+                );
+                setCredentialsDraft((prev) => ({ ...prev, apiKey: '', webhookKey: '', accessToken: '' }));
+                toast.success(
+                    hasSecret
+                        ? `${activeSource.name} encrypted credentials & mapping saved.`
+                        : `${activeSource.name} configuration & field mapping saved.`
+                );
+                return;
+            }
+
             await updateLeadSource(activeSource.id, {
                 config: configDraft,
                 fieldMapping: mappingDraft,
@@ -165,6 +252,13 @@ const LeadSourceHub = ({
             toast.error(err?.message || 'Failed to save lead source configuration');
         }
     };
+
+    const apiBaseUrl =
+        import.meta.env.VITE_API_BASE_URL ||
+        (typeof window !== 'undefined' ? `${window.location.origin}/api/v1` : '/api/v1');
+    const googleAdsWebhookUrl = `${apiBaseUrl.replace(/\/$/, '')}/ingest/google-ads/${encodeURIComponent(
+        targetCustomerId || 'workspace-id'
+    )}`;
 
     const handleTestConnection = async () => {
         if (!activeSource) return;
@@ -297,7 +391,7 @@ const LeadSourceHub = ({
                         {pageTitle}
                     </h1>
                     <p className="text-xs sm:text-[13px] font-bold text-slate-400 uppercase tracking-wide sm:tracking-widest leading-relaxed break-words">
-                        {pageSubtitle}
+                        {resolvedSubtitle}
                     </p>
                 </div>
 
@@ -480,25 +574,190 @@ const LeadSourceHub = ({
                             </button>
                         </div>
 
-                        {/* Dummy Config Inputs */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                            {Object.entries(configDraft).map(([key, val]) => (
-                                <div key={key} className="space-y-1 min-w-0">
-                                    <label htmlFor={`cfg-${key}`} className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
-                                        {CONFIG_LABELS[key] || key}
-                                    </label>
-                                    <input
-                                        id={`cfg-${key}`}
-                                        type="text"
-                                        value={val || ''}
-                                        onChange={(e) =>
-                                            setConfigDraft((prev) => ({ ...prev, [key]: e.target.value }))
-                                        }
-                                        className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#8B5CF6]"
-                                    />
+                        {/* Credentials & Source Config Inputs */}
+                        {apiMode ? (
+                            <div className="space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-[#111318] border border-[#2D333B]">
+                                    <div className="flex items-center gap-2 text-xs">
+                                        <ShieldCheck
+                                            size={15}
+                                            className={activeSource.hasCredentials ? 'text-emerald-400' : 'text-amber-400'}
+                                        />
+                                        <span className="font-bold text-slate-200">
+                                            {activeSource.hasCredentials
+                                                ? 'Workspace Credentials Encrypted in DB (AES-256-GCM)'
+                                                : 'Workspace Credentials Not Configured Yet'}
+                                        </span>
+                                    </div>
+                                    <span className="text-[11px] text-slate-400">
+                                        Leave secret fields blank to keep existing saved keys.
+                                    </span>
                                 </div>
-                            ))}
-                        </div>
+
+                                {activeSource.id === 'google_sheets' && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                                        <div className="space-y-1 min-w-0 sm:col-span-2">
+                                            <label htmlFor="cred-gs-apikey" className="text-[10px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
+                                                <KeyRound size={11} />
+                                                <span>Google Sheets API Key</span>
+                                            </label>
+                                            <input
+                                                id="cred-gs-apikey"
+                                                type="password"
+                                                value={credentialsDraft.apiKey}
+                                                onChange={(e) =>
+                                                    setCredentialsDraft((prev) => ({ ...prev, apiKey: e.target.value }))
+                                                }
+                                                placeholder={
+                                                    activeSource.hasCredentials
+                                                        ? '•••••••• (encrypted in DB — enter new key to rotate)'
+                                                        : 'AIzaSy...'
+                                                }
+                                                className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
+                                            />
+                                        </div>
+                                        <div className="space-y-1 min-w-0">
+                                            <label htmlFor="cred-gs-sheetid" className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                                                Spreadsheet ID
+                                            </label>
+                                            <input
+                                                id="cred-gs-sheetid"
+                                                type="text"
+                                                value={credentialsDraft.spreadsheetId}
+                                                onChange={(e) =>
+                                                    setCredentialsDraft((prev) => ({ ...prev, spreadsheetId: e.target.value }))
+                                                }
+                                                placeholder="1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74Og..."
+                                                className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
+                                            />
+                                        </div>
+                                        <div className="space-y-1 min-w-0">
+                                            <label htmlFor="cred-gs-tab" className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                                                Worksheet Tab Name
+                                            </label>
+                                            <input
+                                                id="cred-gs-tab"
+                                                type="text"
+                                                value={credentialsDraft.sheetName}
+                                                onChange={(e) =>
+                                                    setCredentialsDraft((prev) => ({ ...prev, sheetName: e.target.value }))
+                                                }
+                                                placeholder="Sheet1"
+                                                className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#8B5CF6]"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+
+                                {activeSource.id === 'google_ads' && (
+                                    <div className="space-y-3">
+                                        <div className="space-y-1">
+                                            <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                                                Workspace Lead Form Webhook URL
+                                            </label>
+                                            <div className="flex items-center gap-2">
+                                                <input
+                                                    type="text"
+                                                    readOnly
+                                                    value={googleAdsWebhookUrl}
+                                                    className="flex-1 min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-indigo-300"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        navigator.clipboard.writeText(googleAdsWebhookUrl);
+                                                        toast.success('Google Ads Webhook URL copied.');
+                                                    }}
+                                                    className="min-h-[40px] px-3.5 rounded-xl bg-[#111318] border border-[#2D333B] hover:border-[#8B5CF6] text-xs font-bold text-slate-200 flex items-center gap-1.5 shrink-0"
+                                                >
+                                                    <Copy size={13} />
+                                                    <span>Copy</span>
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div className="space-y-1">
+                                            <label htmlFor="cred-gads-key" className="text-[10px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
+                                                <KeyRound size={11} />
+                                                <span>Google Ads Webhook Key (google_key)</span>
+                                            </label>
+                                            <input
+                                                id="cred-gads-key"
+                                                type="password"
+                                                value={credentialsDraft.webhookKey}
+                                                onChange={(e) =>
+                                                    setCredentialsDraft((prev) => ({ ...prev, webhookKey: e.target.value }))
+                                                }
+                                                placeholder={
+                                                    activeSource.hasCredentials
+                                                        ? '•••••••• (encrypted in DB — enter new key to rotate)'
+                                                        : 'Enter exact google_key configured in Google Ads Lead Form'
+                                                }
+                                                className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+
+                                {activeSource.id === 'meta_ads' && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                                        <div className="space-y-1 min-w-0">
+                                            <label htmlFor="cred-meta-pageid" className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                                                Facebook Page ID
+                                            </label>
+                                            <input
+                                                id="cred-meta-pageid"
+                                                type="text"
+                                                value={credentialsDraft.pageId}
+                                                onChange={(e) =>
+                                                    setCredentialsDraft((prev) => ({ ...prev, pageId: e.target.value }))
+                                                }
+                                                placeholder="e.g. 104928174019283"
+                                                className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
+                                            />
+                                        </div>
+                                        <div className="space-y-1 min-w-0">
+                                            <label htmlFor="cred-meta-token" className="text-[10px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
+                                                <KeyRound size={11} />
+                                                <span>Page Leadgen Access Token</span>
+                                            </label>
+                                            <input
+                                                id="cred-meta-token"
+                                                type="password"
+                                                value={credentialsDraft.accessToken}
+                                                onChange={(e) =>
+                                                    setCredentialsDraft((prev) => ({ ...prev, accessToken: e.target.value }))
+                                                }
+                                                placeholder={
+                                                    activeSource.hasCredentials
+                                                        ? '•••••••• (encrypted in DB — enter new token to rotate)'
+                                                        : 'EAAG... (or uses connected WhatsApp token)'
+                                                }
+                                                className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                                {Object.entries(configDraft).map(([key, val]) => (
+                                    <div key={key} className="space-y-1 min-w-0">
+                                        <label htmlFor={`cfg-${key}`} className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                                            {CONFIG_LABELS[key] || key}
+                                        </label>
+                                        <input
+                                            id={`cfg-${key}`}
+                                            type="text"
+                                            value={val || ''}
+                                            onChange={(e) =>
+                                                setConfigDraft((prev) => ({ ...prev, [key]: e.target.value }))
+                                            }
+                                            className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#8B5CF6]"
+                                        />
+                                    </div>
+                                ))}
+                            </div>
+                        )}
 
                         {/* Field Mapping */}
                         <div className="space-y-2.5 sm:space-y-3 pt-2 border-t border-[#2D333B]">

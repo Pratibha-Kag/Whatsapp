@@ -1,8 +1,10 @@
 import type { PrismaClient } from '@prisma/client';
 import request from 'supertest';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../src/app';
 import { ACTIVE_ROLES, DASHBOARD_TIERS } from '../../src/common/constants/roles';
+import { MetaGraphClient } from '../../src/common/services/metaGraphClient';
+import { encryptSecret } from '../../src/common/utils/crypto';
 import { signAccessToken } from '../../src/common/utils/jwt';
 import { parseEnv } from '../../src/config/env';
 import { ConversationsService } from '../../src/modules/conversations/conversations.service';
@@ -15,6 +17,7 @@ const testEnv = parseEnv({
   CORS_ORIGINS: 'http://localhost:3000',
   JWT_ACCESS_SECRET: 'test-access-secret-with-at-least-32-characters',
   JWT_REFRESH_SECRET: 'test-refresh-secret-with-at-least-32-characters',
+  ENCRYPTION_KEY: 'test-encryption-key-with-at-least-32-chars',
 });
 
 const UUID_CUST_1 = '11111111-1111-4111-8111-111111111111';
@@ -195,6 +198,22 @@ function createMockPrisma() {
         return found;
       },
     },
+    channelAccount: {
+      findFirst: async ({ where }: { where: Record<string, unknown> }) => {
+        if (where.customerId === UUID_CUST_1 && where.channelType === 'WhatsApp') {
+          return {
+            id: 'chan-1',
+            customerId: UUID_CUST_1,
+            channelType: 'WhatsApp',
+            status: 'connected',
+            wabaId: 'waba-123',
+            phoneNumberId: 'phone-123',
+            accessTokenEncrypted: encryptSecret('wa-meta-token-123', testEnv),
+          };
+        }
+        return null;
+      },
+    },
     $transaction: async <T>(arg: (tx: unknown) => Promise<T>) => arg(mockPrisma),
   };
 
@@ -302,5 +321,72 @@ describe('Inbox (Conversations & Messages) & Templates Integration', () => {
       .delete(`/api/v1/templates/${tplId}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(delRes.status).toBe(200);
+  });
+
+  it('upserts new and existing templates from Meta Graph API via POST /templates/sync with zero env fallback', async () => {
+    mockStore.templates.push({
+      id: '60000000-0000-4000-8000-000000000090',
+      customerId: UUID_CUST_1,
+      metaTemplateId: 'meta-existing-1',
+      name: 'appointment_reminder',
+      title: 'Appointment Reminder',
+      category: 'Utility',
+      language: 'en_US',
+      status: 'Pending',
+      body: 'Old body',
+      footer: null,
+      deletedAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const mockMetaClient = new MetaGraphClient(testEnv);
+    vi.spyOn(mockMetaClient, 'listWhatsAppTemplates').mockResolvedValue([
+      {
+        id: 'meta-existing-1',
+        name: 'appointment_reminder',
+        status: 'APPROVED',
+        category: 'UTILITY',
+        language: 'en_US',
+        components: [
+          { type: 'BODY', text: 'Hi {{1}}, your appointment is tomorrow at {{2}}.' },
+          { type: 'FOOTER', text: 'Reply STOP to opt out' },
+        ],
+      },
+      {
+        id: 'meta-new-2',
+        name: 'payment_received_receipt',
+        status: 'APPROVED',
+        category: 'UTILITY',
+        language: 'en',
+        components: [
+          { type: 'HEADER', format: 'TEXT', text: 'Payment Confirmation' },
+          { type: 'BODY', text: 'Thank you {{1}}, payment of {{2}} received.' },
+        ],
+      },
+    ]);
+
+    const syncApp = createApp({
+      env: testEnv,
+      conversationsService: new ConversationsService(() => mockStore.prisma),
+      templatesService: new TemplatesService(() => mockStore.prisma, testEnv, mockMetaClient),
+    });
+
+    const syncRes = await request(syncApp)
+      .post('/api/v1/templates/sync')
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    expect(syncRes.status).toBe(200);
+    expect(syncRes.body.data).toEqual({
+      syncedFromMeta: 2,
+      createdTemplates: 1,
+      updatedTemplates: 1,
+    });
+
+    const createdTpl = mockStore.templates.find((t) => t.name === 'payment_received_receipt');
+    expect(createdTpl).toBeDefined();
+    expect(createdTpl?.status).toBe('Approved');
+    expect(createdTpl?.title).toBe('Payment Received Receipt');
+    expect(createdTpl?.body).toBe('Thank you {{1}}, payment of {{2}} received.');
   });
 });

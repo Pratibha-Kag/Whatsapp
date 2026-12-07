@@ -544,6 +544,28 @@ function createEngineMockPrisma() {
       },
     },
     leadSource: {
+      findUnique: async ({
+        where,
+      }: {
+        where: { customerId_sourceKey: { customerId: string; sourceKey: string } };
+      }) => {
+        const k = where.customerId_sourceKey;
+        const existing = leadSources.find(
+          (s) => s.customerId === k.customerId && s.sourceKey === k.sourceKey
+        );
+        if (existing) return existing;
+        if (k.customerId === UUID_CUST_1 && k.sourceKey === 'google_ads') {
+          return {
+            id: 'ls-gads-1',
+            customerId: UUID_CUST_1,
+            sourceKey: 'google_ads',
+            credentialsEncrypted: {
+              encrypted: encryptSecret(JSON.stringify({ webhookKey: 'gads-secret-key' }), testEnv),
+            },
+          };
+        }
+        return null;
+      },
       upsert: async ({ where, create, update }: { where: { customerId_sourceKey: { customerId: string; sourceKey: string } }; create: Record<string, unknown>; update: Record<string, unknown> }) => {
         const k = where.customerId_sourceKey;
         const found = leadSources.find((s) => s.customerId === k.customerId && s.sourceKey === k.sourceKey);

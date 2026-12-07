@@ -3,9 +3,11 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import {
   BadRequestError,
+  ForbiddenError,
   NotFoundError,
   UnauthorizedError,
 } from '../../common/errors/AppError';
+import { decryptSecret } from '../../common/utils/crypto';
 import { getPrismaClient } from '../../config/database';
 import { getEnv, type AppEnv } from '../../config/env';
 import { AutomationsService } from '../automations/automations.service';
@@ -646,8 +648,33 @@ export class IngestService {
     payload: z.infer<typeof googleAdsLeadWebhookDtoSchema>
   ) {
     const prisma = this.getPrisma();
-    const expectedKey = this.env.GOOGLE_ADS_WEBHOOK_KEY;
-    if (expectedKey && payload.google_key !== expectedKey) {
+    const googleAdsSource =
+      typeof (prisma as unknown as { leadSource?: { findUnique?: unknown } }).leadSource
+        ?.findUnique === 'function'
+        ? await prisma.leadSource.findUnique({
+            where: { customerId_sourceKey: { customerId, sourceKey: 'google_ads' } },
+          })
+        : null;
+
+    let expectedKey: string | null = null;
+    if (googleAdsSource?.credentialsEncrypted && typeof googleAdsSource.credentialsEncrypted === 'object') {
+      const cipher = (googleAdsSource.credentialsEncrypted as { encrypted?: unknown }).encrypted;
+      if (typeof cipher === 'string' && cipher) {
+        try {
+          const parsed = JSON.parse(decryptSecret(cipher, this.env)) as { webhookKey?: string };
+          expectedKey = parsed.webhookKey || null;
+        } catch {
+          expectedKey = null;
+        }
+      }
+    }
+
+    if (!expectedKey) {
+      throw new ForbiddenError(
+        'Google Ads webhook secret key is not configured for this workspace'
+      );
+    }
+    if (payload.google_key !== expectedKey) {
       throw new UnauthorizedError('Invalid Google Ads webhook key');
     }
 

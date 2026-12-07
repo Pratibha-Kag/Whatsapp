@@ -208,11 +208,17 @@ export class WalletService {
       throw new ForbiddenError('Workspace is not active for wallet recharge');
     }
 
-    const useRazorpay =
-      dto.paymentMethod.toLowerCase() === 'razorpay' &&
-      Boolean(this.env.RAZORPAY_KEY_ID && this.env.RAZORPAY_KEY_SECRET);
+    const hasRazorpay = Boolean(this.env.RAZORPAY_KEY_ID && this.env.RAZORPAY_KEY_SECRET);
+    if (
+      (dto.paymentMethod.toLowerCase() === 'razorpay' || this.env.NODE_ENV !== 'test') &&
+      !hasRazorpay
+    ) {
+      throw new BadRequestError(
+        'Razorpay payment gateway keys (RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET) are not configured in .env'
+      );
+    }
 
-    if (useRazorpay && this.env.RAZORPAY_KEY_ID && this.env.RAZORPAY_KEY_SECRET) {
+    if (hasRazorpay && this.env.RAZORPAY_KEY_ID && this.env.RAZORPAY_KEY_SECRET) {
       const auth = Buffer.from(
         `${this.env.RAZORPAY_KEY_ID}:${this.env.RAZORPAY_KEY_SECRET}`
       ).toString('base64');

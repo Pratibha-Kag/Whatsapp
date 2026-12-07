@@ -2,7 +2,6 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { ACTIVE_ROLES, type ActiveRole } from '../../common/constants/roles';
 import { BadRequestError, NotFoundError } from '../../common/errors/AppError';
-import { decryptSecret, encryptSecret } from '../../common/utils/crypto';
 import { getPrismaClient } from '../../config/database';
 import { getEnv, type AppEnv } from '../../config/env';
 import type { WhatsAppDispatchService } from '../whatsapp/whatsappDispatch.service';
@@ -121,10 +120,6 @@ export class AiAgentService {
     const prisma = this.getPrisma();
     const customerId = this.resolveCustomerId(dto.customerId, actor);
 
-    const encryptedCreds = dto.providerApiKey
-      ? ({ apiKeyEncrypted: encryptSecret(dto.providerApiKey, this.env) } as Prisma.InputJsonValue)
-      : undefined;
-
     const updated = await prisma.aiAgentConfig.upsert({
       where: { customerId },
       update: {
@@ -138,7 +133,6 @@ export class AiAgentService {
         ...(dto.monthlySpendCapUsd !== undefined
           ? { monthlySpendCapUsd: dto.monthlySpendCapUsd.toFixed(4) }
           : {}),
-        ...(encryptedCreds !== undefined ? { providerCredentialsEncrypted: encryptedCreds } : {}),
         ...(dto.systemInstructions !== undefined
           ? { systemInstructions: dto.systemInstructions }
           : {}),
@@ -152,7 +146,6 @@ export class AiAgentService {
         autoFallbackEnabled: dto.autoFallbackEnabled ?? true,
         fallbackProvider: dto.fallbackProvider ?? null,
         monthlySpendCapUsd: (dto.monthlySpendCapUsd ?? 50).toFixed(4),
-        ...(encryptedCreds !== undefined ? { providerCredentialsEncrypted: encryptedCreds } : {}),
         systemInstructions: dto.systemInstructions ?? null,
         ...(dto.settings !== undefined ? { settings: dto.settings as Prisma.InputJsonValue } : {}),
       },
@@ -227,25 +220,10 @@ export class AiAgentService {
     }));
   }
 
-  private resolveProviderApiKey(
-    providerId: AiProviderId,
-    encryptedCreds: unknown
-  ): string | null {
-    if (encryptedCreds && typeof encryptedCreds === 'object') {
-      const cipherText = (encryptedCreds as { apiKeyEncrypted?: unknown }).apiKeyEncrypted;
-      if (typeof cipherText === 'string' && cipherText.length > 0) {
-        try {
-          return decryptSecret(cipherText, this.env);
-        } catch {
-          // Fall through to env key
-        }
-      }
-    }
-
+  private resolveGlobalProviderApiKey(providerId: AiProviderId): string | null {
     if (providerId === 'chatgpt') {
       return this.env.OPENAI_API_KEY ?? null;
     }
-
     return null;
   }
 
@@ -274,7 +252,7 @@ export class AiAgentService {
     }
 
     const primaryProvider = ((config?.selectedProvider as AiProviderId | undefined) || 'chatgpt');
-    const apiKey = this.resolveProviderApiKey(primaryProvider, config?.providerCredentialsEncrypted);
+    const apiKey = this.resolveGlobalProviderApiKey(primaryProvider);
 
     if (!apiKey) {
       if (typeof (prisma as unknown as { aiActivityLog?: unknown }).aiActivityLog === 'object') {

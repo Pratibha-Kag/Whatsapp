@@ -98,8 +98,11 @@ const CustomerWallet = () => {
     );
 
     // Recharge Modal State
+    const apiMode = isApiAuthEnabled();
     const [rechargeAmount, setRechargeAmount] = useState('250');
-    const [paymentMethod, setPaymentMethod] = useState(mockPaymentMethods[0].shortLabel);
+    const [paymentMethod, setPaymentMethod] = useState(
+        apiMode ? 'Razorpay' : mockPaymentMethods[0].shortLabel
+    );
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
     const [simulateOutcome, setSimulateOutcome] = useState('success'); // 'success' | 'failure'
     const [isProcessingPayment, setIsProcessingPayment] = useState(false);
@@ -503,7 +506,7 @@ const CustomerWallet = () => {
 
                         <div className="space-y-1.5">
                             <label htmlFor="wallet-payment-method" className="text-[11px] font-bold uppercase tracking-wider text-[#486581] block">
-                                Dummy Payment Method
+                                {apiMode ? 'Payment Gateway' : 'Dummy Payment Method'}
                             </label>
                             <select
                                 id="wallet-payment-method"
@@ -511,11 +514,15 @@ const CustomerWallet = () => {
                                 onChange={(e) => setPaymentMethod(e.target.value)}
                                 className="w-full min-h-[42px] glass-input rounded-xl px-3 py-2 text-xs font-bold text-[#182B36] cursor-pointer"
                             >
-                                {mockPaymentMethods.map((pm) => (
-                                    <option key={pm.id} value={pm.shortLabel}>
-                                        {pm.label}
-                                    </option>
-                                ))}
+                                {apiMode ? (
+                                    <option value="Razorpay">Razorpay (UPI / Cards / NetBanking)</option>
+                                ) : (
+                                    mockPaymentMethods.map((pm) => (
+                                        <option key={pm.id} value={pm.shortLabel}>
+                                            {pm.label}
+                                        </option>
+                                    ))
+                                )}
                             </select>
                         </div>
                     </div>
@@ -530,11 +537,13 @@ const CustomerWallet = () => {
                         className="w-full min-h-[44px] py-2.5 px-5 rounded-xl glass-btn-primary text-xs font-black uppercase tracking-widest flex items-center justify-center gap-2 transition-all shadow-md"
                     >
                         <PlusCircle size={16} />
-                        <span>Proceed to Simulated Payment</span>
+                        <span>{apiMode ? 'Proceed to Razorpay Checkout' : 'Proceed to Simulated Payment'}</span>
                     </button>
 
                     <p className="text-[11px] font-medium text-[#486581] glass-panel-subtle p-3 rounded-xl">
-                        {mockWalletConfig.pricingDisclaimer} No real card charge or payment gateway call occurs.
+                        {apiMode
+                            ? `${mockWalletConfig.pricingDisclaimer} Payments are processed live via Razorpay and credited after signature verification.`
+                            : `${mockWalletConfig.pricingDisclaimer} No real card charge or payment gateway call occurs.`}
                     </p>
 
                     {/* WL-6: Auto-Recharge & e-Mandate Settings */}
@@ -614,89 +623,91 @@ const CustomerWallet = () => {
                         ))}
                     </div>
 
-                    {/* Simulate Message Deduction Calculator */}
-                    <form
-                        onSubmit={handleSimulateDeduction}
-                        className="p-4 rounded-xl glass-panel-subtle space-y-3 shadow-sm"
-                    >
-                        <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                                <Calculator size={16} className="text-[#0085F5]" />
-                                <h3 className="text-xs font-black uppercase tracking-widest text-[#182B36]">
-                                    Simulate Usage Deduction (Frontend Demo)
-                                </h3>
-                            </div>
-                            <span className={`text-xs font-black ${isInsufficientForSimulation ? 'text-rose-600' : 'text-emerald-700'}`}>
-                                Est. Deduction: {formatCurrency(estimatedDeduction)}
-                            </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 min-w-0">
-                            <select
-                                aria-label="Message category"
-                                value={simCategory}
-                                onChange={(e) => {
-                                    setSimCategory(e.target.value);
-                                    setSimFeedback(null);
-                                }}
-                                className="sm:col-span-4 w-full max-w-full min-w-0 min-h-[40px] glass-input rounded-xl px-3 py-2 text-xs font-bold text-[#182B36]"
-                            >
-                                {Object.keys(mockMessagePricing).map((cat) => (
-                                    <option key={cat} value={cat}>
-                                        {cat} ({formatUnitPrice(messagePricing?.[cat]?.unitPrice ?? mockMessagePricing[cat].unitPrice)})
-                                    </option>
-                                ))}
-                            </select>
-                            <input
-                                type="number"
-                                aria-label="Message quantity"
-                                min="1"
-                                value={simQuantity}
-                                onChange={(e) => {
-                                    setSimQuantity(e.target.value);
-                                    setSimFeedback(null);
-                                }}
-                                placeholder="Quantity"
-                                className="sm:col-span-3 min-h-[40px] glass-input rounded-xl px-3 py-2 text-xs font-bold text-[#182B36]"
-                            />
-                            <input
-                                type="text"
-                                aria-label="Deduction campaign note"
-                                value={simNote}
-                                onChange={(e) => setSimNote(e.target.value)}
-                                placeholder="Campaign note (optional)"
-                                className="sm:col-span-5 min-h-[40px] glass-input rounded-xl px-3 py-2 text-xs font-medium text-[#182B36]"
-                            />
-                        </div>
-
-                        {isInsufficientForSimulation && parsedSimQty > 0 && (
-                            <p className="text-xs font-semibold text-rose-600">
-                                Insufficient wallet balance: estimated deduction ({formatCurrency(estimatedDeduction)}) exceeds available balance ({formatCurrency(customer.walletBalance)}).
-                            </p>
-                        )}
-
-                        {simFeedback && (
-                            <div
-                                role="status"
-                                className={`p-3 rounded-xl text-xs font-semibold border ${
-                                    simFeedback.type === 'success'
-                                        ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-800'
-                                        : 'bg-rose-500/12 border-rose-500/30 text-rose-800'
-                                }`}
-                            >
-                                {simFeedback.message}
-                            </div>
-                        )}
-
-                        <button
-                            type="submit"
-                            disabled={isInsufficientForSimulation || parsedSimQty <= 0}
-                            className="w-full min-h-[40px] py-2 px-4 rounded-xl glass-btn-secondary text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-50 transition-all shadow-sm"
+                    {/* Simulate Message Deduction Calculator (demo mode only) */}
+                    {!apiMode && (
+                        <form
+                            onSubmit={handleSimulateDeduction}
+                            className="p-4 rounded-xl glass-panel-subtle space-y-3 shadow-sm"
                         >
-                            <Send size={14} />
-                            <span>Apply Simulated Usage Deduction</span>
-                        </button>
-                    </form>
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                    <Calculator size={16} className="text-[#0085F5]" />
+                                    <h3 className="text-xs font-black uppercase tracking-widest text-[#182B36]">
+                                        Simulate Usage Deduction (Frontend Demo)
+                                    </h3>
+                                </div>
+                                <span className={`text-xs font-black ${isInsufficientForSimulation ? 'text-rose-600' : 'text-emerald-700'}`}>
+                                    Est. Deduction: {formatCurrency(estimatedDeduction)}
+                                </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 min-w-0">
+                                <select
+                                    aria-label="Message category"
+                                    value={simCategory}
+                                    onChange={(e) => {
+                                        setSimCategory(e.target.value);
+                                        setSimFeedback(null);
+                                    }}
+                                    className="sm:col-span-4 w-full max-w-full min-w-0 min-h-[40px] glass-input rounded-xl px-3 py-2 text-xs font-bold text-[#182B36]"
+                                >
+                                    {Object.keys(mockMessagePricing).map((cat) => (
+                                        <option key={cat} value={cat}>
+                                            {cat} ({formatUnitPrice(messagePricing?.[cat]?.unitPrice ?? mockMessagePricing[cat].unitPrice)})
+                                        </option>
+                                    ))}
+                                </select>
+                                <input
+                                    type="number"
+                                    aria-label="Message quantity"
+                                    min="1"
+                                    value={simQuantity}
+                                    onChange={(e) => {
+                                        setSimQuantity(e.target.value);
+                                        setSimFeedback(null);
+                                    }}
+                                    placeholder="Quantity"
+                                    className="sm:col-span-3 min-h-[40px] glass-input rounded-xl px-3 py-2 text-xs font-bold text-[#182B36]"
+                                />
+                                <input
+                                    type="text"
+                                    aria-label="Deduction campaign note"
+                                    value={simNote}
+                                    onChange={(e) => setSimNote(e.target.value)}
+                                    placeholder="Campaign note (optional)"
+                                    className="sm:col-span-5 min-h-[40px] glass-input rounded-xl px-3 py-2 text-xs font-medium text-[#182B36]"
+                                />
+                            </div>
+
+                            {isInsufficientForSimulation && parsedSimQty > 0 && (
+                                <p className="text-xs font-semibold text-rose-600">
+                                    Insufficient wallet balance: estimated deduction ({formatCurrency(estimatedDeduction)}) exceeds available balance ({formatCurrency(customer.walletBalance)}).
+                                </p>
+                            )}
+
+                            {simFeedback && (
+                                <div
+                                    role="status"
+                                    className={`p-3 rounded-xl text-xs font-semibold border ${
+                                        simFeedback.type === 'success'
+                                            ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-800'
+                                            : 'bg-rose-500/12 border-rose-500/30 text-rose-800'
+                                    }`}
+                                >
+                                    {simFeedback.message}
+                                </div>
+                            )}
+
+                            <button
+                                type="submit"
+                                disabled={isInsufficientForSimulation || parsedSimQty <= 0}
+                                className="w-full min-h-[40px] py-2 px-4 rounded-xl glass-btn-secondary text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-50 transition-all shadow-sm"
+                            >
+                                <Send size={14} />
+                                <span>Apply Simulated Usage Deduction</span>
+                            </button>
+                        </form>
+                    )}
                 </div>
             </div>
 
@@ -858,36 +869,38 @@ const CustomerWallet = () => {
                                         </div>
                                     </div>
 
-                                    {/* Simulation Toggles */}
-                                    <div className="space-y-2">
-                                        <label className="text-[11px] font-bold uppercase tracking-wider text-[#486581] block">
-                                            Simulation Outcome
-                                        </label>
-                                        <div className="grid grid-cols-2 gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={() => setSimulateOutcome('success')}
-                                                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
-                                                    simulateOutcome === 'success'
-                                                        ? 'bg-emerald-500/15 border-emerald-500 text-emerald-800 shadow-sm'
-                                                        : 'glass-btn-secondary text-[#486581]'
-                                                }`}
-                                            >
-                                                Simulate Success
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => setSimulateOutcome('failure')}
-                                                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
-                                                    simulateOutcome === 'failure'
-                                                        ? 'bg-rose-500/15 border-rose-500 text-rose-800 shadow-sm'
-                                                        : 'glass-btn-secondary text-[#486581]'
-                                                }`}
-                                            >
-                                                Simulate Failure
-                                            </button>
+                                    {/* Simulation Toggles (demo mode only) */}
+                                    {!apiMode && (
+                                        <div className="space-y-2">
+                                            <label className="text-[11px] font-bold uppercase tracking-wider text-[#486581] block">
+                                                Simulation Outcome
+                                            </label>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSimulateOutcome('success')}
+                                                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                                                        simulateOutcome === 'success'
+                                                            ? 'bg-emerald-500/15 border-emerald-500 text-emerald-800 shadow-sm'
+                                                            : 'glass-btn-secondary text-[#486581]'
+                                                    }`}
+                                                >
+                                                    Simulate Success
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSimulateOutcome('failure')}
+                                                    className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                                                        simulateOutcome === 'failure'
+                                                            ? 'bg-rose-500/15 border-rose-500 text-rose-800 shadow-sm'
+                                                            : 'glass-btn-secondary text-[#486581]'
+                                                    }`}
+                                                >
+                                                    Simulate Failure
+                                                </button>
+                                            </div>
                                         </div>
-                                    </div>
+                                    )}
                                 </>
                             )}
                         </div>
@@ -910,7 +923,7 @@ const CustomerWallet = () => {
                                     className="w-full sm:w-auto h-full min-h-[44px] px-4 sm:px-6 py-2.5 rounded-xl glass-btn-primary text-xs font-black uppercase tracking-wider sm:tracking-widest flex items-center justify-center gap-2 text-center leading-tight shadow-md disabled:opacity-50"
                                 >
                                     {isProcessingPayment && <Loader2 size={14} className="animate-spin shrink-0" />}
-                                    <span>Confirm Simulated Pay</span>
+                                    <span>{apiMode ? 'Pay with Razorpay' : 'Confirm Simulated Pay'}</span>
                                 </button>
                             )}
                         </div>

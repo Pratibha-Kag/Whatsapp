@@ -184,12 +184,16 @@ const TemplatesLibrary = () => {
                                     WhatsApp Template Management
                                 </h1>
                                 <p className="text-xs text-[#486581] sm:text-slate-400 leading-relaxed mt-1 sm:hidden">
-                                    Create, test, and manage Meta-approved WhatsApp HSM message templates across Marketing, Utility, and Authentication.
+                                    {isApiAuthEnabled()
+                                        ? 'Sync and preview Meta Business Manager approved WhatsApp message templates.'
+                                        : 'Create, test, and manage Meta-approved WhatsApp HSM message templates across Marketing, Utility, and Authentication.'}
                                 </p>
                             </div>
                         </div>
                         <p className="hidden sm:block text-xs text-slate-400">
-                            Create, test, and manage Meta-approved WhatsApp HSM message templates across Marketing, Utility, and Authentication.
+                            {isApiAuthEnabled()
+                                ? 'Templates are created and approved in Meta Business Manager, then synced here for preview and campaign/automation dispatch.'
+                                : 'Create, test, and manage Meta-approved WhatsApp HSM message templates across Marketing, Utility, and Authentication.'}
                         </p>
                     </div>
 
@@ -215,13 +219,15 @@ const TemplatesLibrary = () => {
                             </button>
                         )}
 
-                        <button
-                            onClick={() => openCreateModal()}
-                            className="w-full sm:w-auto min-h-[42px] sm:min-h-0 justify-center whitespace-nowrap bg-[#8B5CF6] hover:bg-[#7C3AED] text-white px-3 sm:px-5 py-2.5 rounded-xl text-xs font-bold transition-all shadow-lg shadow-[#8B5CF6]/20 flex items-center gap-1.5 sm:gap-2 active:scale-95"
-                        >
-                            <Plus size={15} className="sm:w-4 sm:h-4 shrink-0" />
-                            <span>Create Template</span>
-                        </button>
+                        {!isApiAuthEnabled() && (
+                            <button
+                                onClick={() => openCreateModal()}
+                                className="w-full sm:w-auto min-h-[42px] sm:min-h-0 justify-center whitespace-nowrap bg-[#8B5CF6] hover:bg-[#7C3AED] text-white px-3 sm:px-5 py-2.5 rounded-xl text-xs font-bold transition-all shadow-lg shadow-[#8B5CF6]/20 flex items-center gap-1.5 sm:gap-2 active:scale-95"
+                            >
+                                <Plus size={15} className="sm:w-4 sm:h-4 shrink-0" />
+                                <span>Create Template</span>
+                            </button>
+                        )}
                     </div>
                 </div>
 
@@ -427,7 +433,11 @@ const TemplatesLibrary = () => {
                                         <td colSpan={7} className="text-center py-16 text-slate-500">
                                             <FileText size={36} className="mx-auto mb-2 text-slate-600" />
                                             <p className="text-sm font-bold text-slate-300">No message templates found</p>
-                                            <p className="text-xs text-slate-500 mt-1">Try adjusting your search criteria or create a new template.</p>
+                                            <p className="text-xs text-slate-500 mt-1">
+                                                {isApiAuthEnabled()
+                                                    ? 'Click "Sync from Meta" above after connecting your WhatsApp Cloud API account.'
+                                                    : 'Try adjusting your search criteria or create a new template.'}
+                                            </p>
                                         </td>
                                     </tr>
                                 ) : (
@@ -498,8 +508,8 @@ const TemplatesLibrary = () => {
                                                         </>
                                                     )}
 
-                                                    {/* Submit button for Draft or Rejected */}
-                                                    {(tpl.status === 'Draft' || tpl.status === 'Rejected') && (
+                                                    {/* Submit button for Draft or Rejected (demo mode only) */}
+                                                    {!isApiAuthEnabled() && (tpl.status === 'Draft' || tpl.status === 'Rejected') && (
                                                         <button
                                                             onClick={() => handleSubmit(tpl)}
                                                             className="p-1.5 text-slate-400 hover:text-[#8B5CF6] hover:bg-[#111318] rounded-lg transition-colors"
@@ -518,32 +528,36 @@ const TemplatesLibrary = () => {
                                                         <Eye size={14} />
                                                     </button>
 
-                                                    {/* Edit */}
-                                                    <button
-                                                        onClick={() => openCreateModal(tpl)}
-                                                        className="p-1.5 text-slate-400 hover:text-white hover:bg-[#111318] rounded-lg transition-colors"
-                                                        title="Edit Template"
-                                                    >
-                                                        <Edit3 size={14} />
-                                                    </button>
+                                                    {!isApiAuthEnabled() && (
+                                                        <>
+                                                            {/* Edit */}
+                                                            <button
+                                                                onClick={() => openCreateModal(tpl)}
+                                                                className="p-1.5 text-slate-400 hover:text-white hover:bg-[#111318] rounded-lg transition-colors"
+                                                                title="Edit Template"
+                                                            >
+                                                                <Edit3 size={14} />
+                                                            </button>
 
-                                                    {/* Duplicate */}
-                                                    <button
-                                                        onClick={() => handleDuplicate(tpl)}
-                                                        className="p-1.5 text-slate-400 hover:text-white hover:bg-[#111318] rounded-lg transition-colors"
-                                                        title="Duplicate Template"
-                                                    >
-                                                        <Copy size={14} />
-                                                    </button>
+                                                            {/* Duplicate */}
+                                                            <button
+                                                                onClick={() => handleDuplicate(tpl)}
+                                                                className="p-1.5 text-slate-400 hover:text-white hover:bg-[#111318] rounded-lg transition-colors"
+                                                                title="Duplicate Template"
+                                                            >
+                                                                <Copy size={14} />
+                                                            </button>
 
-                                                    {/* Delete */}
-                                                    <button
-                                                        onClick={() => openDeleteModal(tpl)}
-                                                        className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-[#111318] rounded-lg transition-colors"
-                                                        title="Delete Template"
-                                                    >
-                                                        <Trash2 size={14} />
-                                                    </button>
+                                                            {/* Delete */}
+                                                            <button
+                                                                onClick={() => openDeleteModal(tpl)}
+                                                                className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-[#111318] rounded-lg transition-colors"
+                                                                title="Delete Template"
+                                                            >
+                                                                <Trash2 size={14} />
+                                                            </button>
+                                                        </>
+                                                    )}
                                                 </div>
                                             </td>
                                         </tr>
