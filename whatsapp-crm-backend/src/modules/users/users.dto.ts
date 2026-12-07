@@ -27,7 +27,7 @@ export const createUserDtoSchema = z
   .object({
     name: z.string().trim().min(2).max(191),
     email: z.string().trim().email().max(191),
-    password: z.string().min(8).max(128),
+    password: z.string().min(6).max(128),
     role: roleCodeEnum,
     customerId: z.string().uuid().nullable().optional(),
     country: z.string().trim().max(64).optional(),

@@ -838,8 +838,10 @@ const SimpleLeads = () => {
                                 <div className="space-y-1">
                                     <div className="flex items-start justify-between gap-2">
                                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                            <div className="h-9 w-9 rounded-xl bg-[#1C1F26] border border-[#2D333B] flex flex-col items-center justify-center shrink-0">
-                                                <span className="text-[8px] font-bold text-slate-500 leading-none">#{lead.id}</span>
+                                            <div className="h-9 w-9 rounded-xl bg-[#1C1F26] border border-[#2D333B] flex flex-col items-center justify-center shrink-0 overflow-hidden" title={`#${lead.id}`}>
+                                                <span className="text-[8px] font-bold text-slate-500 leading-none">
+                                                    #{String(lead.id).length > 5 ? String(lead.id).slice(-4) : lead.id}
+                                                </span>
                                                 <span className="font-bold text-[#8B5CF6] text-xs mt-0.5 leading-none">
                                                     {(lead.name || 'U').charAt(0).toUpperCase()}
                                                 </span>
@@ -1008,9 +1010,11 @@ const SimpleLeads = () => {
                                 >
                                     <td className="py-3 px-3.5 sm:py-4 sm:px-5">
                                         <div className="flex items-center gap-3">
-                                            <div className="h-10 w-10 rounded-xl bg-[#111318] border border-[#2D333B] flex flex-col items-center justify-center shrink-0">
-                                                <span className="text-[8px] font-bold text-slate-500">#{lead.id}</span>
-                                                <span className="font-black text-[#8B5CF6] text-xs">
+                                            <div className="h-10 w-10 rounded-xl bg-[#111318] border border-[#2D333B] flex flex-col items-center justify-center shrink-0 overflow-hidden" title={`#${lead.id}`}>
+                                                <span className="text-[8px] font-bold text-slate-500 leading-none">
+                                                    #{String(lead.id).length > 5 ? String(lead.id).slice(-4) : lead.id}
+                                                </span>
+                                                <span className="font-black text-[#8B5CF6] text-xs mt-0.5 leading-none">
                                                     {(lead.name || 'U').charAt(0).toUpperCase()}
                                                 </span>
                                             </div>
