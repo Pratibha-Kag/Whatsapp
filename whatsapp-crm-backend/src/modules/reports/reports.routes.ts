@@ -27,6 +27,14 @@ export function createReportsRouter(options: CreateReportsRouterOptions = {}): R
   );
 
   router.get(
+    '/overview',
+    asyncHandler(async (req, res) => {
+      const data = await service.getOverviewReports(req.tenantCustomerId ?? null);
+      sendSuccess(res, data);
+    })
+  );
+
+  router.get(
     '/daily',
     asyncHandler(async (req, res) => {
       const data = await service.getDailySummary(req.tenantCustomerId ?? null);

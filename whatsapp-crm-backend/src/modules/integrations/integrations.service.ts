@@ -5,6 +5,8 @@ import { BadRequestError, NotFoundError } from '../../common/errors/AppError';
 import { encryptSecret } from '../../common/utils/crypto';
 import { getPrismaClient } from '../../config/database';
 import { getEnv, type AppEnv } from '../../config/env';
+import type { AutomationsService } from '../automations/automations.service';
+import { normalizePhoneE164 } from '../ingest/ingest.service';
 
 export const upsertLeadSourceDtoSchema = z
   .object({
@@ -71,7 +73,9 @@ export interface IntegrationActorContext {
 export class IntegrationsService {
   constructor(
     private readonly getPrisma: () => PrismaClient = getPrismaClient,
-    private readonly env: AppEnv = getEnv()
+    private readonly env: AppEnv = getEnv(),
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly automationsService?: AutomationsService
   ) {}
 
   private requireCustomerId(actor: IntegrationActorContext): string {
@@ -449,5 +453,136 @@ export class IntegrationsService {
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
+  }
+
+  async listExternalSyncLogs(actor: IntegrationActorContext) {
+    const prisma = this.getPrisma();
+    const customerId = this.requireCustomerId(actor);
+    return prisma.externalSyncLog.findMany({
+      where: { customerId },
+      include: {
+        integration: { select: { id: true, softwareName: true, category: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+  }
+
+  async syncGoogleSheets(actor: IntegrationActorContext) {
+    const prisma = this.getPrisma();
+    const customerId = this.requireCustomerId(actor);
+    const source = await prisma.leadSource.findUnique({
+      where: { customerId_sourceKey: { customerId, sourceKey: 'google_sheets' } },
+    });
+
+    if (!source) {
+      throw new NotFoundError('Google Sheets lead source is not configured for this workspace');
+    }
+
+    const mapping = (source.fieldMapping && typeof source.fieldMapping === 'object'
+      ? source.fieldMapping
+      : {}) as Record<string, string>;
+    const spreadsheetId = mapping.spreadsheetId || mapping._spreadsheetId;
+    const sheetName = mapping.sheetName || mapping._sheetName || 'Sheet1';
+    const apiKey = this.env.GOOGLE_SHEETS_API_KEY;
+
+    if (!apiKey) {
+      throw new BadRequestError('GOOGLE_SHEETS_API_KEY is not configured in backend .env');
+    }
+    if (!spreadsheetId) {
+      throw new BadRequestError('Spreadsheet ID is not configured in Google Sheets mapping');
+    }
+
+    const range = encodeURIComponent(`${sheetName}!A1:Z500`);
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId
+    )}/values/${range}?key=${encodeURIComponent(apiKey)}`;
+
+    const res = await this.fetchImpl(url, { signal: AbortSignal.timeout(15000) });
+    const data = (await res.json().catch(() => ({}))) as {
+      values?: string[][];
+      error?: { message?: string };
+    };
+
+    if (!res.ok) {
+      throw new BadRequestError(
+        data?.error?.message || `Google Sheets API error (${res.status})`
+      );
+    }
+
+    const rows = Array.isArray(data.values) ? data.values : [];
+    if (rows.length < 2) {
+      return { syncedRows: 0, importedLeads: 0 };
+    }
+
+    const headerRow = rows[0] ?? [];
+    const headers = headerRow.map((h) => String(h).trim().toLowerCase());
+    const findCol = (candidates: string[]) =>
+      headers.findIndex((h) => candidates.some((c) => h.includes(c)));
+
+    const nameIdx = findCol(['name', 'full_name', 'customer']);
+    const phoneIdx = findCol(['phone', 'mobile', 'whatsapp']);
+    const emailIdx = findCol(['email', 'mail']);
+
+    let importedLeads = 0;
+    for (const row of rows.slice(1)) {
+      const rawPhone = phoneIdx >= 0 ? String(row[phoneIdx] || '').trim() : '';
+      const phone = normalizePhoneE164(rawPhone);
+      if (!phone) continue;
+
+      const name =
+        (nameIdx >= 0 ? String(row[nameIdx] || '').trim() : '') || 'Google Sheets Lead';
+      const email =
+        emailIdx >= 0 && String(row[emailIdx] || '').trim()
+          ? String(row[emailIdx]).trim()
+          : null;
+
+      const existing = await prisma.lead.findFirst({
+        where: { customerId, phone, deletedAt: null },
+        select: { id: true },
+      });
+      if (existing) continue;
+
+      const created = await prisma.lead.create({
+        data: {
+          customerId,
+          name,
+          phone,
+          email,
+          source: 'Google Sheets',
+          stage: 'New',
+          consentStatus: 'Opted_In',
+          consentDate: new Date(),
+        },
+      });
+      importedLeads += 1;
+
+      if (this.automationsService) {
+        await this.automationsService
+          .fireEventTrigger({
+            customerId,
+            eventType: 'lead.created',
+            recipientName: created.name,
+            recipientPhone: created.phone,
+            duplicateKey: `lead.created:${created.id}`,
+            variables: { name: created.name, source: 'Google Sheets' },
+          })
+          .catch(() => {});
+      }
+    }
+
+    await prisma.leadSource.update({
+      where: { id: source.id },
+      data: {
+        receivedCount: { increment: importedLeads },
+        lastSyncAt: new Date(),
+        lastTestStatus: 'Success',
+      },
+    });
+
+    return {
+      syncedRows: rows.length - 1,
+      importedLeads,
+    };
   }
 }

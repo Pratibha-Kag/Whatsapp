@@ -9,6 +9,7 @@ import { getEnv, type AppEnv } from '../../config/env';
 import { createAuthenticateJwt } from '../../middleware/authenticateJwt';
 import { enforceTenantScope } from '../../middleware/enforceTenantScope';
 import { requireDashboardTiers } from '../../middleware/requireRoles';
+import { createWorkspaceApiKeyDtoSchema, IngestService } from '../ingest/ingest.service';
 import {
   createExternalIntegrationDtoSchema,
   createInstagramRuleDtoSchema,
@@ -25,6 +26,7 @@ const sourceKeyParamsSchema = z.object({ sourceKey: z.string().trim().min(2).max
 export interface CreateIntegrationsRouterOptions {
   env?: AppEnv;
   integrationsService?: IntegrationsService;
+  ingestService?: IngestService;
 }
 
 function getActor(req: Parameters<Parameters<typeof asyncHandler>[0]>[0]) {
@@ -48,6 +50,9 @@ export function createLeadSourcesRouter(options: CreateIntegrationsRouterOptions
 
   router.get('/', asyncHandler(async (req, res) => {
     sendSuccess(res, await service.listLeadSources(getActor(req)));
+  }));
+  router.post('/google-sheets/sync', asyncHandler(async (req, res) => {
+    sendSuccess(res, await service.syncGoogleSheets(getActor(req)));
   }));
   router.put('/:sourceKey', asyncHandler(async (req, res) => {
     const { sourceKey } = sourceKeyParamsSchema.parse(req.params);
@@ -84,12 +89,34 @@ export function createExternalIntegrationsRouter(
 ): Router {
   const env = options.env ?? getEnv();
   const service = options.integrationsService ?? new IntegrationsService(getPrismaClient, env);
+  const ingestService = options.ingestService ?? new IngestService(getPrismaClient, env);
   const router = Router();
   router.use(
     createAuthenticateJwt(env),
     requireDashboardTiers(DASHBOARD_TIERS.SUPER_ADMIN, DASHBOARD_TIERS.CUSTOMER_ADMIN),
     enforceTenantScope()
   );
+
+  router.get('/logs', asyncHandler(async (req, res) => {
+    sendSuccess(res, await service.listExternalSyncLogs(getActor(req)));
+  }));
+  router.get('/api-keys', asyncHandler(async (req, res) => {
+    const actor = getActor(req);
+    if (!actor.tenantCustomerId) throw new UnauthorizedError('Workspace context required');
+    sendSuccess(res, await ingestService.listApiKeys(actor.tenantCustomerId));
+  }));
+  router.post('/api-keys', asyncHandler(async (req, res) => {
+    const actor = getActor(req);
+    if (!actor.tenantCustomerId) throw new UnauthorizedError('Workspace context required');
+    const dto = createWorkspaceApiKeyDtoSchema.parse(req.body);
+    sendSuccess(res, await ingestService.createApiKey(actor.tenantCustomerId, dto), 201);
+  }));
+  router.delete('/api-keys/:id', asyncHandler(async (req, res) => {
+    const actor = getActor(req);
+    if (!actor.tenantCustomerId) throw new UnauthorizedError('Workspace context required');
+    const { id } = uuidParamsSchema.parse(req.params);
+    sendSuccess(res, await ingestService.revokeApiKey(actor.tenantCustomerId, id));
+  }));
 
   router.get('/', asyncHandler(async (req, res) => {
     sendSuccess(res, await service.listExternalIntegrations(getActor(req)));

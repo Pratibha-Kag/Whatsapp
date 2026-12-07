@@ -4,7 +4,13 @@ import { BadRequestError, ConflictError, NotFoundError } from '../../common/erro
 import { buildCsv } from '../../common/utils/csv';
 import { buildPaginationMeta } from '../../common/utils/pagination';
 import { getPrismaClient } from '../../config/database';
-import type { CreateContactDto, ListContactsQuery, UpdateContactDto } from './contacts.dto';
+import { normalizePhoneE164 } from '../ingest/ingest.service';
+import type {
+  BulkImportContactsDto,
+  CreateContactDto,
+  ListContactsQuery,
+  UpdateContactDto,
+} from './contacts.dto';
 
 export interface ContactActorContext {
   userId: string;
@@ -131,6 +137,7 @@ export class ContactsService {
         source: dto.source ?? null,
         label: dto.label ?? null,
         consentStatus: dto.consentStatus,
+        ...(dto.dateOfBirth !== undefined ? { dateOfBirth: dto.dateOfBirth } : {}),
         customerSince: new Date(),
       },
     });
@@ -150,8 +157,65 @@ export class ContactsService {
         ...(dto.channel !== undefined ? { channel: dto.channel } : {}),
         ...(dto.label !== undefined ? { label: dto.label } : {}),
         ...(dto.consentStatus !== undefined ? { consentStatus: dto.consentStatus } : {}),
+        ...(dto.dateOfBirth !== undefined ? { dateOfBirth: dto.dateOfBirth } : {}),
       },
     });
+  }
+
+  async bulkImport(dto: BulkImportContactsDto, actor: ContactActorContext) {
+    const prisma = this.getPrisma();
+    const customerId = this.resolveCustomerId(dto.customerId, actor);
+
+    let imported = 0;
+    let updated = 0;
+    let skipped = 0;
+
+    for (const row of dto.contacts) {
+      const normalizedPhone = normalizePhoneE164(row.phone);
+      if (!normalizedPhone) {
+        skipped += 1;
+        continue;
+      }
+
+      const existing = await prisma.contact.findFirst({
+        where: { customerId, phone: normalizedPhone, deletedAt: null },
+        select: { id: true },
+      });
+
+      if (existing) {
+        await prisma.contact.update({
+          where: { id: existing.id },
+          data: {
+            name: row.name,
+            ...(row.email !== undefined ? { email: row.email } : {}),
+            ...(row.companyName !== undefined ? { companyName: row.companyName } : {}),
+            ...(row.label !== undefined ? { label: row.label } : {}),
+            ...(row.dateOfBirth !== undefined ? { dateOfBirth: row.dateOfBirth } : {}),
+          },
+        });
+        updated += 1;
+      } else {
+        await prisma.contact.create({
+          data: {
+            customerId,
+            assignedTo: actor.dashboardTier === DASHBOARD_TIERS.AGENT ? actor.userId : null,
+            name: row.name,
+            phone: normalizedPhone,
+            email: row.email ?? null,
+            companyName: row.companyName ?? null,
+            channel: row.channel || 'WhatsApp',
+            source: 'CSV Import',
+            label: row.label ?? null,
+            consentStatus: 'Consent_Pending',
+            ...(row.dateOfBirth !== undefined ? { dateOfBirth: row.dateOfBirth } : {}),
+            customerSince: new Date(),
+          },
+        });
+        imported += 1;
+      }
+    }
+
+    return { imported, updated, skipped, total: dto.contacts.length };
   }
 
   async exportCsv(query: Partial<ListContactsQuery>, actor: ContactActorContext): Promise<string> {

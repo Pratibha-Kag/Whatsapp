@@ -11,6 +11,8 @@ const Reports = () => {
     const { conversations = [], messagesStore = {} } = useWhatsAppStore();
     const todayStr = new Date().toISOString().split('T')[0];
     const [selectedDate, setSelectedDate] = useState('');
+    const [reportTab, setReportTab] = useState('overview'); // 'overview' | 'campaigns' | 'automations' | 'agents'
+    const [overviewData, setOverviewData] = useState(null);
     const [apiAgentRows, setApiAgentRows] = useState(null);
     const [isLoading, setIsLoading] = useState(false);
     const [isError, setIsError] = useState(false);
@@ -29,10 +31,14 @@ const Reports = () => {
         const query = scopedTenantId && scopedTenantId !== 'All' && scopedTenantId !== '__unassigned__'
             ? `?customerId=${encodeURIComponent(scopedTenantId)}`
             : '';
-        apiRequest(`/reports/agents${query}`)
-            .then((res) => {
+        Promise.all([
+            apiRequest(`/reports/agents${query}`),
+            apiRequest(`/reports/overview${query}`).catch(() => ({ data: null })),
+        ])
+            .then(([agentRes, overviewRes]) => {
                 if (!cancelled) {
-                    setApiAgentRows(Array.isArray(res?.data) ? res.data : []);
+                    setApiAgentRows(Array.isArray(agentRes?.data) ? agentRes.data : []);
+                    setOverviewData(overviewRes?.data || null);
                     setIsLoading(false);
                 }
             })
@@ -212,6 +218,130 @@ const Reports = () => {
                     </motion.div>
                 ))}
             </div>
+
+            {/* Report Category Tabs */}
+            {!isAgent && (
+                <div className="flex flex-wrap items-center gap-2 mb-5">
+                    {[
+                        { id: 'overview', label: 'Message Usage & Leads' },
+                        { id: 'campaigns', label: 'Campaign Reports' },
+                        { id: 'automations', label: 'Automation Reports' },
+                        { id: 'agents', label: 'Agent Performance' },
+                    ].map((tab) => (
+                        <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setReportTab(tab.id)}
+                            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                                reportTab === tab.id
+                                    ? 'bg-[#0085F5] text-white shadow-sm'
+                                    : 'glass-btn-secondary text-[#486581] hover:text-[#182B36]'
+                            }`}
+                        >
+                            {tab.label}
+                        </button>
+                    ))}
+                </div>
+            )}
+
+            {!isAgent && reportTab === 'overview' && overviewData && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                    <div className="glass-card p-5 rounded-2xl space-y-3">
+                        <h2 className="text-sm font-black uppercase tracking-widest text-[#182B36]">Message Usage &amp; Wallet Spend</h2>
+                        <div className="grid grid-cols-2 gap-3 text-xs">
+                            <div className="p-3 rounded-xl glass-panel-subtle">
+                                <span className="text-[#486581] font-semibold block">Total Messages</span>
+                                <span className="text-xl font-black text-[#182B36]">{overviewData.messageUsage?.totalMessages ?? 0}</span>
+                            </div>
+                            <div className="p-3 rounded-xl glass-panel-subtle">
+                                <span className="text-[#486581] font-semibold block">Outbound / Inbound</span>
+                                <span className="text-xl font-black text-[#0085F5]">
+                                    {overviewData.messageUsage?.outboundMessages ?? 0} / {overviewData.messageUsage?.inboundMessages ?? 0}
+                                </span>
+                            </div>
+                            <div className="p-3 rounded-xl glass-panel-subtle">
+                                <span className="text-[#486581] font-semibold block">Failed Messages</span>
+                                <span className="text-xl font-black text-rose-600">{overviewData.messageUsage?.failedMessages ?? 0}</span>
+                            </div>
+                            <div className="p-3 rounded-xl glass-panel-subtle">
+                                <span className="text-[#486581] font-semibold block">Usage Deducted</span>
+                                <span className="text-xl font-black text-emerald-700">${overviewData.messageUsage?.totalDeducted ?? 0}</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div className="glass-card p-5 rounded-2xl space-y-3">
+                        <h2 className="text-sm font-black uppercase tracking-widest text-[#182B36]">Leads by Source</h2>
+                        {(overviewData.leadSources || []).length === 0 ? (
+                            <p className="text-xs text-[#486581]">No leads recorded yet.</p>
+                        ) : (
+                            <div className="space-y-2">
+                                {overviewData.leadSources.map((src) => (
+                                    <div key={src.source} className="flex items-center justify-between p-2.5 rounded-xl glass-panel-subtle text-xs font-bold">
+                                        <span className="text-[#182B36]">{src.source}</span>
+                                        <span className="px-2.5 py-0.5 rounded-lg bg-[#0085F5]/12 text-[#0085F5]">{src.count}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
+
+            {!isAgent && reportTab === 'campaigns' && overviewData && (
+                <div className="glass-card rounded-2xl p-5 mb-6 overflow-x-auto">
+                    <h2 className="text-sm font-black uppercase tracking-widest text-[#182B36] mb-3">Campaign Delivery Reports</h2>
+                    <table className="w-full text-left text-xs">
+                        <thead>
+                            <tr className="border-b border-sky-100 text-[#486581] uppercase">
+                                <th className="py-2 pr-4">Campaign</th>
+                                <th className="py-2 px-3">Status</th>
+                                <th className="py-2 px-3 text-right">Recipients</th>
+                                <th className="py-2 px-3 text-right">Sent</th>
+                                <th className="py-2 px-3 text-right">Delivered</th>
+                                <th className="py-2 px-3 text-right">Read</th>
+                                <th className="py-2 pl-3 text-right">Failed</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {(overviewData.campaigns?.rows || []).map((c) => (
+                                <tr key={c.id} className="border-b border-sky-100/60">
+                                    <td className="py-2.5 pr-4 font-bold text-[#182B36]">{c.name}</td>
+                                    <td className="py-2.5 px-3">{c.status}</td>
+                                    <td className="py-2.5 px-3 text-right">{c.totalRecipients}</td>
+                                    <td className="py-2.5 px-3 text-right">{c.sent}</td>
+                                    <td className="py-2.5 px-3 text-right text-emerald-700 font-bold">{c.delivered}</td>
+                                    <td className="py-2.5 px-3 text-right text-[#0085F5] font-bold">{c.read}</td>
+                                    <td className="py-2.5 pl-3 text-right text-rose-600">{c.failed}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+
+            {!isAgent && reportTab === 'automations' && overviewData && (
+                <div className="glass-card rounded-2xl p-5 mb-6 space-y-4">
+                    <h2 className="text-sm font-black uppercase tracking-widest text-[#182B36]">Automation Execution Reports</h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                        <div className="p-3 rounded-xl glass-panel-subtle">
+                            <span className="text-[#486581] font-semibold block">Active Rules</span>
+                            <span className="text-xl font-black text-[#182B36]">{overviewData.automations?.activeRules ?? 0}</span>
+                        </div>
+                        <div className="p-3 rounded-xl glass-panel-subtle">
+                            <span className="text-[#486581] font-semibold block">Succeeded</span>
+                            <span className="text-xl font-black text-emerald-700">{overviewData.automations?.succeeded ?? 0}</span>
+                        </div>
+                        <div className="p-3 rounded-xl glass-panel-subtle">
+                            <span className="text-[#486581] font-semibold block">Skipped</span>
+                            <span className="text-xl font-black text-amber-600">{overviewData.automations?.skipped ?? 0}</span>
+                        </div>
+                        <div className="p-3 rounded-xl glass-panel-subtle">
+                            <span className="text-[#486581] font-semibold block">Failed</span>
+                            <span className="text-xl font-black text-rose-600">{overviewData.automations?.failed ?? 0}</span>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Main Report Table */}
             <motion.div

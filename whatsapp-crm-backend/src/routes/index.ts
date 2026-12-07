@@ -57,6 +57,8 @@ import {
   createGooglePlacesRouter,
 } from '../modules/google/google.routes';
 import type { GoogleService } from '../modules/google/google.service';
+import { createIngestRouter } from '../modules/ingest/ingest.routes';
+import type { IngestService } from '../modules/ingest/ingest.service';
 
 export interface CreateApiV1RouterOptions {
   env?: AppEnv;
@@ -81,6 +83,7 @@ export interface CreateApiV1RouterOptions {
   aiAgentService?: AiAgentService;
   integrationsService?: IntegrationsService;
   googleService?: GoogleService;
+  ingestService?: IngestService;
 }
 
 export function createApiV1Router(options: CreateApiV1RouterOptions = {}): Router {
@@ -198,6 +201,7 @@ export function createApiV1Router(options: CreateApiV1RouterOptions = {}): Route
     createExternalIntegrationsRouter({
       env: options.env,
       integrationsService: options.integrationsService,
+      ingestService: options.ingestService,
     })
   );
   router.use(
@@ -211,6 +215,10 @@ export function createApiV1Router(options: CreateApiV1RouterOptions = {}): Route
   router.use(
     '/google-places',
     createGooglePlacesRouter({ env: options.env, googleService: options.googleService })
+  );
+  router.use(
+    '/ingest',
+    createIngestRouter({ env: options.env, ingestService: options.ingestService })
   );
 
   return router;

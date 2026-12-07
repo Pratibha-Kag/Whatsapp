@@ -52,6 +52,12 @@ export class TemplatesController {
     sendSuccess(res, submitted);
   };
 
+  syncFromMeta = async (req: Request, res: Response): Promise<void> => {
+    const actor = getTemplateActor(req);
+    const result = await this.templatesService.syncFromMeta(actor);
+    sendSuccess(res, result);
+  };
+
   remove = async (req: Request, res: Response): Promise<void> => {
     const actor = getTemplateActor(req);
     const { id } = templateIdParamsSchema.parse(req.params);

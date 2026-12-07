@@ -29,6 +29,12 @@ export function createContactsRouter(options: CreateContactsRouterOptions = {}):
     asyncHandler(controller.exportCsv)
   );
 
+  router.post(
+    '/import',
+    requireDashboardTiers(DASHBOARD_TIERS.SUPER_ADMIN, DASHBOARD_TIERS.CUSTOMER_ADMIN),
+    asyncHandler(controller.bulkImport)
+  );
+
   router.get('/', asyncHandler(controller.list));
   router.get('/:id', asyncHandler(controller.getById));
   router.post('/', asyncHandler(controller.create));

@@ -5,6 +5,7 @@ import { BadRequestError, ConflictError, NotFoundError } from '../../common/erro
 import { buildPaginationMeta, paginationQuerySchema } from '../../common/utils/pagination';
 import { getPrismaClient } from '../../config/database';
 import type { OpsActorContext } from '../appointments/appointments.service';
+import type { AutomationsService } from '../automations/automations.service';
 
 export const invoiceStatusEnum = z.enum(['Overdue', 'Pending', 'Partially_Paid', 'Paid']);
 
@@ -43,7 +44,10 @@ export const updatePaymentInvoiceDtoSchema = z
   });
 
 export class PaymentsService {
-  constructor(private readonly getPrisma: () => PrismaClient = getPrismaClient) {}
+  constructor(
+    private readonly getPrisma: () => PrismaClient = getPrismaClient,
+    private readonly automationsService?: AutomationsService
+  ) {}
 
   private resolveCustomerId(dtoCustomerId: string | undefined, actor: OpsActorContext): string {
     const customerId =
@@ -115,6 +119,22 @@ export class PaymentsService {
       },
     });
 
+    if (this.automationsService) {
+      await this.automationsService
+        .handlePaymentEvent({
+          customerId,
+          invoiceId: created.id,
+          invoiceNumber: created.invoiceNumber,
+          clientName: created.clientName,
+          phone: created.phone,
+          eventType: status === 'Paid' ? 'payment.received' : 'payment.due',
+          amount: status === 'Paid' ? Number(created.paidAmount) : Number(created.outstandingAmount),
+          currency: created.currency,
+          dueDate: created.dueDate,
+        })
+        .catch(() => {});
+    }
+
     return {
       ...created,
       totalAmount: Number(created.totalAmount),
@@ -153,6 +173,39 @@ export class PaymentsService {
         status: nextStatus,
       },
     });
+
+    if (this.automationsService) {
+      const paymentIncreased = nextPaid > Number(existing.paidAmount);
+      if (updated.status === 'Paid' || paymentIncreased) {
+        await this.automationsService
+          .handlePaymentEvent({
+            customerId: updated.customerId,
+            invoiceId: updated.id,
+            invoiceNumber: updated.invoiceNumber,
+            clientName: updated.clientName,
+            phone: updated.phone,
+            eventType: 'payment.received',
+            amount: paymentIncreased ? nextPaid - Number(existing.paidAmount) : Number(updated.paidAmount),
+            currency: updated.currency,
+            dueDate: updated.dueDate,
+          })
+          .catch(() => {});
+      } else if (updated.status === 'Overdue') {
+        await this.automationsService
+          .handlePaymentEvent({
+            customerId: updated.customerId,
+            invoiceId: updated.id,
+            invoiceNumber: updated.invoiceNumber,
+            clientName: updated.clientName,
+            phone: updated.phone,
+            eventType: 'payment.due',
+            amount: Number(updated.outstandingAmount),
+            currency: updated.currency,
+            dueDate: updated.dueDate,
+          })
+          .catch(() => {});
+      }
+    }
 
     return {
       ...updated,

@@ -255,9 +255,12 @@ model Customer {
   googleExtractedPlaces GoogleExtractedBusiness[]
   instagramCommentRules InstagramCommentRule[]
   instagramCommentLogs  InstagramCommentLog[]
-  notifications         Notification[]
-  auditLogs             AuditLog[]
-  importExportJobs      ImportExportJob[]
+  notifications           Notification[]
+  auditLogs               AuditLog[]
+  importExportJobs        ImportExportJob[]
+  scheduledAutomationJobs ScheduledAutomationJob[]
+  workspaceApiKeys        WorkspaceApiKey[]
+  inboundEventReceipts    InboundEventReceipt[]
 
   @@index([status, deletedAt])
 }
@@ -433,6 +436,7 @@ model Contact {
   source          String?       @db.VarChar(64)
   label           String?       @db.VarChar(64)
   consentStatus   ConsentStatus @default(Consent_Pending)
+  dateOfBirth     DateTime?
   lastContactedAt DateTime?
   customerSince   DateTime?
   createdAt       DateTime      @default(now())
@@ -445,6 +449,7 @@ model Contact {
   orders          ContactOrder[]
   appointments    Appointment[]
   paymentInvoices PaymentInvoice[]
+  scheduledJobs   ScheduledAutomationJob[]
 
   @@index([customerId, phone])
   @@index([customerId, email])
@@ -686,6 +691,7 @@ model Automation {
   customer   Customer              @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   template   WhatsAppTemplate?     @relation(fields: [templateId], references: [id], onDelete: SetNull, onUpdate: Cascade)
   executions AutomationExecution[]
+  scheduledJobs ScheduledAutomationJob[]
 
   @@index([customerId, status, deletedAt])
 }
@@ -731,28 +737,31 @@ model FestivalCampaign {
 }
 
 model Appointment {
-  id              String            @id @default(uuid()) @db.Uuid
-  customerId      String            @db.Uuid
-  contactId       String?           @db.Uuid
-  customerName    String            @db.VarChar(191)
-  phone           String            @db.VarChar(32)
-  appointmentType String            @db.VarChar(128)
-  counselorName   String?           @db.VarChar(191)
-  scheduledDate   String            @db.VarChar(32)
-  scheduledTime   String            @db.VarChar(32)
-  timezone        String?           @db.VarChar(64)
-  status          AppointmentStatus @default(Scheduled)
-  source          String            @db.VarChar(64)
-  reminderStatus  String?           @db.VarChar(64)
-  remindersSent   Int               @default(0)
-  notes           String?           @db.Text
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
+  id                    String            @id @default(uuid()) @db.Uuid
+  customerId            String            @db.Uuid
+  contactId             String?           @db.Uuid
+  externalAppointmentId String?           @db.VarChar(128)
+  customerName          String            @db.VarChar(191)
+  phone                 String            @db.VarChar(32)
+  appointmentType       String            @db.VarChar(128)
+  counselorName         String?           @db.VarChar(191)
+  scheduledDate         String            @db.VarChar(32)
+  scheduledTime         String            @db.VarChar(32)
+  timezone              String?           @db.VarChar(64)
+  status                AppointmentStatus @default(Scheduled)
+  source                String            @db.VarChar(64)
+  reminderStatus        String?           @db.VarChar(64)
+  remindersSent         Int               @default(0)
+  notes                 String?           @db.Text
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
 
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  contact  Contact? @relation(fields: [contactId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  customer      Customer                 @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  contact       Contact?                 @relation(fields: [contactId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  scheduledJobs ScheduledAutomationJob[]
 
   @@index([customerId, status, scheduledDate])
+  @@index([customerId, externalAppointmentId])
 }
 
 model PaymentInvoice {
@@ -777,8 +786,9 @@ model PaymentInvoice {
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  contact  Contact? @relation(fields: [contactId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  customer      Customer                 @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  contact       Contact?                 @relation(fields: [contactId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  scheduledJobs ScheduledAutomationJob[]
 
   @@unique([customerId, invoiceNumber])
   @@index([customerId, status, dueDate])
@@ -936,8 +946,10 @@ model ExternalIntegration {
   updatedAt       DateTime  @updatedAt
   deletedAt       DateTime?
 
-  customer Customer          @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  syncLogs ExternalSyncLog[]
+  customer        Customer              @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  syncLogs        ExternalSyncLog[]
+  apiKeys         WorkspaceApiKey[]
+  inboundReceipts InboundEventReceipt[]
 
   @@index([customerId, deletedAt])
 }
@@ -1106,5 +1118,69 @@ model ImportExportJob {
   customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   user     User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
+  @@index([customerId, createdAt])
+}
+
+model ScheduledAutomationJob {
+  id             String    @id @default(uuid()) @db.Uuid
+  customerId     String    @db.Uuid
+  automationId   String?   @db.Uuid
+  appointmentId  String?   @db.Uuid
+  invoiceId      String?   @db.Uuid
+  contactId      String?   @db.Uuid
+  eventType      String    @db.VarChar(64)
+  recipientName  String    @db.VarChar(191)
+  recipientPhone String    @db.VarChar(32)
+  payload        Json?
+  scheduledFor   DateTime
+  status         String    @default("Pending") @db.VarChar(32)
+  cancelReason   String?   @db.VarChar(255)
+  executedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  customer    Customer        @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  automation  Automation?     @relation(fields: [automationId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  appointment Appointment?    @relation(fields: [appointmentId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  invoice     PaymentInvoice? @relation(fields: [invoiceId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  contact     Contact?        @relation(fields: [contactId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([status, scheduledFor])
+  @@index([customerId, appointmentId, status])
+  @@index([customerId, invoiceId, status])
+}
+
+model WorkspaceApiKey {
+  id            String    @id @default(uuid()) @db.Uuid
+  customerId    String    @db.Uuid
+  integrationId String?   @db.Uuid
+  name          String    @db.VarChar(128)
+  keyPrefix     String    @db.VarChar(32)
+  keyHash       String    @unique @db.VarChar(128)
+  lastUsedAt    DateTime?
+  revokedAt     DateTime?
+  createdAt     DateTime  @default(now())
+
+  customer    Customer             @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  integration ExternalIntegration? @relation(fields: [integrationId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([customerId, revokedAt])
+}
+
+model InboundEventReceipt {
+  id              String   @id @default(uuid()) @db.Uuid
+  customerId      String   @db.Uuid
+  integrationId   String?  @db.Uuid
+  externalEventId String   @db.VarChar(191)
+  eventType       String   @db.VarChar(64)
+  status          String   @db.VarChar(32)
+  payloadHash     String?  @db.VarChar(64)
+  responseSummary Json?
+  createdAt       DateTime @default(now())
+
+  customer    Customer             @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  integration ExternalIntegration? @relation(fields: [integrationId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@unique([customerId, externalEventId])
   @@index([customerId, createdAt])
 }

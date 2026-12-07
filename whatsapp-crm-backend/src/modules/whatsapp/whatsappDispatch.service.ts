@@ -1,0 +1,351 @@
+import type { PricingCategory, PrismaClient } from '@prisma/client';
+import {
+  MetaGraphClient,
+  MetaGraphError,
+  normalizeWhatsAppRecipient,
+} from '../../common/services/metaGraphClient';
+import { decryptSecret } from '../../common/utils/crypto';
+import { getPrismaClient } from '../../config/database';
+import { getEnv, type AppEnv } from '../../config/env';
+import { realtimeEmitter } from '../../realtime/socket';
+import { WalletService } from '../wallet/wallet.service';
+
+export interface ResolvedWhatsAppCredentials {
+  channelAccountId: string;
+  phoneNumberId: string;
+  wabaId: string | null;
+  accessToken: string;
+}
+
+export interface SendDirectWhatsAppParams {
+  customerId: string;
+  phone: string;
+  contactName?: string;
+  leadId?: string | null;
+  type: 'text' | 'template';
+  body: string;
+  templateName?: string;
+  templateLanguage?: string;
+  templateComponents?: unknown[];
+  pricingCategory?: PricingCategory;
+  campaignId?: string | null;
+  note?: string;
+}
+
+export interface SendDirectWhatsAppResult {
+  ok: boolean;
+  messageId: string;
+  externalMessageId?: string;
+  errorReason?: string;
+  walletDeducted?: number;
+}
+
+export class WhatsAppDispatchService {
+  constructor(
+    private readonly getPrisma: () => PrismaClient = getPrismaClient,
+    private readonly env: AppEnv = getEnv(),
+    private readonly metaClient: MetaGraphClient = new MetaGraphClient(env),
+    private readonly walletService: WalletService = new WalletService(getPrisma, env)
+  ) {}
+
+  async resolveWorkspaceCredentials(
+    customerId: string
+  ): Promise<ResolvedWhatsAppCredentials | null> {
+    const prisma = this.getPrisma();
+    const account = await prisma.channelAccount.findFirst({
+      where: {
+        customerId,
+        channelType: 'WhatsApp',
+        status: 'connected',
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    if (account) {
+      let accessToken: string | null = null;
+      if (account.accessTokenEncrypted) {
+        try {
+          accessToken = decryptSecret(account.accessTokenEncrypted, this.env);
+        } catch {
+          accessToken = null;
+        }
+      }
+      if (!accessToken) {
+        accessToken = this.env.META_SYSTEM_USER_TOKEN || null;
+      }
+
+      const phoneNumberId =
+        account.phoneNumberId || this.env.META_DEFAULT_PHONE_NUMBER_ID || null;
+
+      if (accessToken && phoneNumberId) {
+        return {
+          channelAccountId: account.id,
+          phoneNumberId,
+          wabaId: account.wabaId ?? null,
+          accessToken,
+        };
+      }
+    }
+
+    if (this.env.META_SYSTEM_USER_TOKEN && this.env.META_DEFAULT_PHONE_NUMBER_ID) {
+      const fallbackAccount = await prisma.channelAccount.findFirst({
+        where: { customerId, channelType: 'WhatsApp' },
+        select: { id: true, wabaId: true },
+      });
+      if (fallbackAccount) {
+        return {
+          channelAccountId: fallbackAccount.id,
+          phoneNumberId: this.env.META_DEFAULT_PHONE_NUMBER_ID,
+          wabaId: fallbackAccount.wabaId ?? null,
+          accessToken: this.env.META_SYSTEM_USER_TOKEN,
+        };
+      }
+    }
+
+    return null;
+  }
+
+  async dispatchQueuedMessage(messageId: string): Promise<void> {
+    const prisma = this.getPrisma();
+    const msg = await prisma.message.findUnique({
+      where: { id: messageId },
+      include: {
+        conversation: true,
+      },
+    });
+
+    if (!msg || msg.isInternalNote || !msg.conversation) return;
+    if (msg.conversation.channel !== 'WhatsApp') return;
+    if (msg.status !== 'queued') return;
+
+    const failMessage = async (reason: string) => {
+      const updated = await prisma.message.update({
+        where: { id: msg.id },
+        data: { status: 'failed', errorReason: reason.slice(0, 255) },
+      });
+      realtimeEmitter.emitToTenant(msg.customerId, 'conversation:message', updated);
+    };
+
+    if (msg.conversation.optedOut) {
+      await failMessage('Contact has opted out (STOP)');
+      return;
+    }
+
+    const creds = await this.resolveWorkspaceCredentials(msg.customerId);
+    if (!creds) {
+      await failMessage('WhatsApp Cloud API credentials not configured for workspace');
+      return;
+    }
+
+    const pricingCategory: PricingCategory =
+      msg.messageType === 'template' ? 'Utility' : 'Service';
+
+    const deduction = await this.walletService.deductForMessage({
+      customerId: msg.customerId,
+      category: pricingCategory,
+      quantity: 1,
+      note: `Outbound WhatsApp message (${msg.id})`,
+    });
+
+    if (!deduction.ok) {
+      await failMessage(
+        deduction.reason === 'INSUFFICIENT_BALANCE'
+          ? 'Insufficient wallet balance'
+          : 'Monthly spend cap exceeded'
+      );
+      return;
+    }
+
+    try {
+      const msgType =
+        msg.messageType === 'image' || msg.messageType === 'document'
+          ? msg.messageType
+          : 'text';
+
+      const sent = await this.metaClient.sendWhatsAppMessage({
+        phoneNumberId: creds.phoneNumberId,
+        accessToken: creds.accessToken,
+        to: msg.conversation.externalContactId,
+        type: msgType,
+        body: msg.body,
+        mediaUrl: msg.mediaUrl,
+      });
+
+      const updated = await prisma.message.update({
+        where: { id: msg.id },
+        data: {
+          status: 'sent',
+          externalMessageId: sent.externalMessageId,
+          errorReason: null,
+        },
+      });
+      realtimeEmitter.emitToTenant(msg.customerId, 'conversation:message', updated);
+    } catch (err) {
+      const reason =
+        err instanceof MetaGraphError
+          ? err.message
+          : err instanceof Error
+          ? err.message
+          : 'Failed to send WhatsApp message';
+      await failMessage(reason);
+    }
+  }
+
+  async sendDirectMessage(params: SendDirectWhatsAppParams): Promise<SendDirectWhatsAppResult> {
+    const prisma = this.getPrisma();
+    const normalizedPhone = normalizeWhatsAppRecipient(params.phone);
+    if (!normalizedPhone) {
+      return {
+        ok: false,
+        messageId: '',
+        errorReason: 'Invalid recipient phone number',
+      };
+    }
+
+    let channelAccount = await prisma.channelAccount.findFirst({
+      where: { customerId: params.customerId, channelType: 'WhatsApp' },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    if (!channelAccount) {
+      channelAccount = await prisma.channelAccount.create({
+        data: {
+          customerId: params.customerId,
+          channelType: 'WhatsApp',
+          status: 'disconnected',
+          businessName: 'WhatsApp Business',
+          phoneOrUsername: 'pending',
+        },
+      });
+    }
+
+    const now = new Date();
+    const conversation = await prisma.conversation.upsert({
+      where: {
+        customerId_channel_externalContactId: {
+          customerId: params.customerId,
+          channel: 'WhatsApp',
+          externalContactId: normalizedPhone,
+        },
+      },
+      update: {
+        lastMessagePreview: params.body.slice(0, 255),
+        lastMessageAt: now,
+      },
+      create: {
+        customerId: params.customerId,
+        channelAccountId: channelAccount.id,
+        leadId: params.leadId ?? null,
+        channel: 'WhatsApp',
+        externalContactId: normalizedPhone,
+        lastMessagePreview: params.body.slice(0, 255),
+        lastMessageAt: now,
+      },
+    });
+
+    const msgRecord = await prisma.message.create({
+      data: {
+        customerId: params.customerId,
+        conversationId: conversation.id,
+        senderType: 'Agent',
+        messageType: params.type === 'template' ? 'template' : 'text',
+        body: params.body,
+        status: 'queued',
+      },
+    });
+
+    if (conversation.optedOut) {
+      await prisma.message.update({
+        where: { id: msgRecord.id },
+        data: { status: 'failed', errorReason: 'Contact has opted out (STOP)' },
+      });
+      return {
+        ok: false,
+        messageId: msgRecord.id,
+        errorReason: 'Contact has opted out (STOP)',
+      };
+    }
+
+    const creds = await this.resolveWorkspaceCredentials(params.customerId);
+    if (!creds) {
+      const reason = 'WhatsApp Cloud API credentials not configured for workspace';
+      await prisma.message.update({
+        where: { id: msgRecord.id },
+        data: { status: 'failed', errorReason: reason },
+      });
+      return { ok: false, messageId: msgRecord.id, errorReason: reason };
+    }
+
+    const category: PricingCategory =
+      params.pricingCategory ?? (params.type === 'template' ? 'Marketing' : 'Service');
+
+    const deduction = await this.walletService.deductForMessage({
+      customerId: params.customerId,
+      category,
+      quantity: 1,
+      campaignId: params.campaignId ?? null,
+      note: params.note ?? `WhatsApp ${params.type} message to ${normalizedPhone}`,
+    });
+
+    if (!deduction.ok) {
+      const reason =
+        deduction.reason === 'INSUFFICIENT_BALANCE'
+          ? 'Insufficient wallet balance'
+          : 'Monthly spend cap exceeded';
+      await prisma.message.update({
+        where: { id: msgRecord.id },
+        data: { status: 'failed', errorReason: reason },
+      });
+      return { ok: false, messageId: msgRecord.id, errorReason: reason };
+    }
+
+    try {
+      const sent = await this.metaClient.sendWhatsAppMessage({
+        phoneNumberId: creds.phoneNumberId,
+        accessToken: creds.accessToken,
+        to: normalizedPhone,
+        type: params.type,
+        body: params.body,
+        templateName: params.templateName,
+        templateLanguage: params.templateLanguage,
+        templateComponents: params.templateComponents,
+      });
+
+      const updated = await prisma.message.update({
+        where: { id: msgRecord.id },
+        data: {
+          status: 'sent',
+          externalMessageId: sent.externalMessageId,
+          errorReason: null,
+        },
+      });
+      realtimeEmitter.emitToTenant(params.customerId, 'conversation:message', updated);
+
+      return {
+        ok: true,
+        messageId: msgRecord.id,
+        externalMessageId: sent.externalMessageId,
+        walletDeducted: deduction.deducted,
+      };
+    } catch (err) {
+      const reason =
+        err instanceof MetaGraphError
+          ? err.message
+          : err instanceof Error
+          ? err.message
+          : 'Meta Graph API send failed';
+      const failed = await prisma.message.update({
+        where: { id: msgRecord.id },
+        data: { status: 'failed', errorReason: reason.slice(0, 255) },
+      });
+      realtimeEmitter.emitToTenant(params.customerId, 'conversation:message', failed);
+      return {
+        ok: false,
+        messageId: msgRecord.id,
+        errorReason: reason,
+        walletDeducted: deduction.deducted,
+      };
+    }
+  }
+}
+

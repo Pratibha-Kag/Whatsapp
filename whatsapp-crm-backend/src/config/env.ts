@@ -33,9 +33,21 @@ export const envSchema = z.object({
   JWT_REFRESH_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
   WALLET_WEBHOOK_SECRET: z.string().trim().min(16).optional(),
   ENCRYPTION_KEY: z.string().trim().min(32).optional(),
+  APP_PUBLIC_URL: z.string().trim().url().default('http://localhost:4000'),
+  META_GRAPH_API_VERSION: z.string().trim().min(2).default('v21.0'),
+  META_APP_ID: z.string().trim().min(4).optional(),
   META_APP_SECRET: z.string().trim().min(16).optional(),
   META_WEBHOOK_VERIFY_TOKEN: z.string().trim().min(8).optional(),
+  META_SYSTEM_USER_TOKEN: z.string().trim().min(10).optional(),
+  META_DEFAULT_PHONE_NUMBER_ID: z.string().trim().min(4).optional(),
+  OPENAI_API_KEY: z.string().trim().min(10).optional(),
+  OPENAI_MODEL: z.string().trim().min(2).default('gpt-4o-mini'),
+  RAZORPAY_KEY_ID: z.string().trim().min(6).optional(),
+  RAZORPAY_KEY_SECRET: z.string().trim().min(8).optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().trim().min(8).optional(),
   GOOGLE_PLACES_API_KEY: z.string().trim().min(10).optional(),
+  GOOGLE_SHEETS_API_KEY: z.string().trim().min(10).optional(),
+  GOOGLE_ADS_WEBHOOK_KEY: z.string().trim().min(8).optional(),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

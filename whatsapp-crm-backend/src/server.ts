@@ -1,19 +1,148 @@
 import http from 'node:http';
 import { createApp } from './app';
-import { disconnectDatabase } from './config/database';
+import { MetaGraphClient } from './common/services/metaGraphClient';
+import { disconnectDatabase, getPrismaClient } from './config/database';
 import { getEnv } from './config/env';
 import { createLogger } from './config/logger';
 import { disconnectRedis } from './config/redis';
-import { initQueuesAndWorkers, shutdownQueues } from './queues';
+import { AiAgentService } from './modules/ai-agent/aiAgent.service';
+import { AppointmentsService } from './modules/appointments/appointments.service';
+import { AutomationsService } from './modules/automations/automations.service';
+import { CampaignsService } from './modules/campaigns/campaigns.service';
+import { IngestService, normalizePhoneE164 } from './modules/ingest/ingest.service';
+import { IntegrationsService } from './modules/integrations/integrations.service';
+import { PaymentsService } from './modules/payments/payments.service';
+import { WalletService } from './modules/wallet/wallet.service';
+import { WebhooksService } from './modules/webhooks/webhooks.service';
+import { WhatsAppDispatchService } from './modules/whatsapp/whatsappDispatch.service';
+import {
+  initQueuesAndWorkers,
+  registerQueueHandlers,
+  shutdownQueues,
+} from './queues';
 import { closeSocketServer, initSocketServer } from './realtime/socket';
 
 const env = getEnv();
 const logger = createLogger(env);
-const app = createApp({ env });
+
+const metaClient = new MetaGraphClient(env);
+const walletService = new WalletService(getPrismaClient, env);
+const whatsappDispatch = new WhatsAppDispatchService(
+  getPrismaClient,
+  env,
+  metaClient,
+  walletService
+);
+const aiAgentService = new AiAgentService(
+  getPrismaClient,
+  env,
+  undefined,
+  whatsappDispatch
+);
+const automationsService = new AutomationsService(getPrismaClient, whatsappDispatch);
+const campaignsService = new CampaignsService(getPrismaClient, whatsappDispatch);
+const appointmentsService = new AppointmentsService(getPrismaClient, automationsService);
+const paymentsService = new PaymentsService(getPrismaClient, automationsService);
+const integrationsService = new IntegrationsService(
+  getPrismaClient,
+  env,
+  fetch,
+  automationsService
+);
+const ingestService = new IngestService(getPrismaClient, env, automationsService);
+const webhooksService = new WebhooksService(getPrismaClient, env);
+
+webhooksService.setInboundMessageHandler(async (payload) => {
+  await aiAgentService.handleInboundWhatsAppMessage(payload);
+});
+
+webhooksService.setMetaLeadGenHandler(async (leadGen) => {
+  const prisma = getPrismaClient();
+  const ws = leadGen.pageId
+    ? await prisma.metaAdsWorkspace.findFirst({
+        where: { pageName: { not: null } },
+        select: { customerId: true },
+      })
+    : await prisma.metaAdsWorkspace.findFirst({
+        where: { connected: true },
+        select: { customerId: true },
+      });
+  if (!ws) return;
+
+  const creds = await whatsappDispatch.resolveWorkspaceCredentials(ws.customerId);
+  const accessToken = creds?.accessToken || env.META_SYSTEM_USER_TOKEN;
+  if (!accessToken) return;
+
+  const details = await metaClient.fetchMetaLeadGenDetails({
+    leadgenId: leadGen.leadgenId,
+    accessToken,
+  });
+
+  const fieldMap = new Map<string, string>();
+  for (const item of details.field_data ?? []) {
+    if (item.name && item.values?.[0]) {
+      fieldMap.set(item.name.toLowerCase(), item.values[0]);
+    }
+  }
+
+  const rawPhone =
+    fieldMap.get('phone_number') || fieldMap.get('phone') || fieldMap.get('mobile') || '';
+  const phone = normalizePhoneE164(rawPhone);
+  if (!phone) return;
+
+  const name =
+    fieldMap.get('full_name') || fieldMap.get('name') || 'Meta Lead Ads Prospect';
+  const email = fieldMap.get('email') || null;
+
+  await ingestService.processInboundEvent({
+    customerId: ws.customerId,
+    dto: {
+      externalEventId: `meta_leadgen_${leadGen.leadgenId}`,
+      eventType: 'lead.created',
+      data: { name, phone, email, source: 'Meta Ads' },
+    },
+  });
+});
+
+registerQueueHandlers({
+  onMessageJob: async (data) => {
+    await whatsappDispatch.dispatchQueuedMessage(data.messageId);
+  },
+  onCampaignJob: async (data) => {
+    await campaignsService.processCampaignDispatch(data.campaignId);
+  },
+  onAutomationJob: async (data) => {
+    await automationsService.runAutomationJob(data);
+  },
+});
+
+const app = createApp({
+  env,
+  walletService,
+  webhooksService,
+  aiAgentService,
+  automationsService,
+  campaignsService,
+  appointmentsService,
+  paymentsService,
+  integrationsService,
+  ingestService,
+});
+
 const server = http.createServer(app);
 
 initSocketServer(server, env, logger);
 initQueuesAndWorkers(env, logger);
+
+const schedulerTimer = setInterval(() => {
+  campaignsService.runDueScheduledCampaigns().catch((err) => {
+    logger.warn({ err }, 'Scheduled campaign poller error');
+  });
+  automationsService.processDueScheduledJobs().catch((err) => {
+    logger.warn({ err }, 'Scheduled automation poller error');
+  });
+}, 60_000);
+schedulerTimer.unref();
 
 server.listen(env.PORT, () => {
   logger.info(
@@ -24,6 +153,7 @@ server.listen(env.PORT, () => {
 
 function shutdown(signal: string) {
   logger.info({ signal }, 'Shutting down HTTP server gracefully');
+  clearInterval(schedulerTimer);
   server.close(async (err) => {
     try {
       await Promise.allSettled([

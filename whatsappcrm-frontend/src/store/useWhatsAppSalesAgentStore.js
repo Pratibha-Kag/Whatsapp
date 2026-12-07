@@ -149,12 +149,26 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
             const query = customerId && customerId !== 'All' && customerId !== 'platform'
                 ? `?customerId=${encodeURIComponent(customerId)}`
                 : '';
-            const res = await apiRequest(`/ai-agent${query}`);
+            const [res, logsRes] = await Promise.all([
+                apiRequest(`/ai-agent${query}`),
+                apiRequest(`/ai-agent/logs${query}`).catch(() => ({ data: [] })),
+            ]);
             const data = res?.data || {};
             const cfg = data.config || data;
             const kb = Array.isArray(data.knowledgeItems)
                 ? data.knowledgeItems
                 : (Array.isArray(cfg.knowledgeItems) ? cfg.knowledgeItems : (get().config.knowledgeBase || []));
+            const liveLogs = Array.isArray(logsRes?.data)
+                ? logsRes.data.map((l) => ({
+                      id: l.id,
+                      conversationName: l.activityType === 'PromptTest' ? 'Provider Diagnostics' : 'WhatsApp AI Auto-Reply',
+                      provider: l.provider,
+                      activityType: l.activityType,
+                      details: l.details,
+                      status: l.status,
+                      timestamp: l.createdAt,
+                  }))
+                : null;
             set((state) => ({
                 config: {
                     ...state.config,
@@ -168,6 +182,7 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
                     ...(cfg.settings && typeof cfg.settings === 'object' ? cfg.settings : {}),
                     knowledgeBase: kb,
                 },
+                ...(liveLogs ? { activityLogs: liveLogs } : {}),
                 loadingSalesAgent: false,
                 salesAgentError: null,
             }));
@@ -383,15 +398,34 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
         if (!provider) return null;
 
         if (isApiAuthEnabled()) {
-            const result = {
-                providerId: pId,
-                providerName: provider.name,
-                model: provider.selectedModel,
-                status: 'Unavailable',
-                message: 'Live AI provider ping is scheduled for Phase 2. Save your API key via Configuration.',
-            };
-            set({ connectionTesting: false, connectionTestResult: result });
-            return result;
+            set({ connectionTesting: true, connectionTestResult: null });
+            try {
+                const res = await apiRequest('/ai-agent/test', {
+                    method: 'POST',
+                    body: { message: 'Hello, please confirm you are connected and ready.' },
+                });
+                const d = res?.data || {};
+                const result = {
+                    providerId: d.provider || pId,
+                    providerName: provider.name,
+                    model: d.model || provider.selectedModel,
+                    status: 'Healthy',
+                    message: `Live Reply (${d.model || provider.selectedModel}): "${d.reply || 'OK'}"`,
+                };
+                await get().fetchAiAgent();
+                set({ connectionTesting: false, connectionTestResult: result });
+                return result;
+            } catch (err) {
+                const result = {
+                    providerId: pId,
+                    providerName: provider.name,
+                    model: provider.selectedModel,
+                    status: 'Unavailable',
+                    message: err?.message || 'AI provider test failed. Check OPENAI_API_KEY in .env or workspace settings.',
+                };
+                set({ connectionTesting: false, connectionTestResult: result });
+                return result;
+            }
         }
 
         set({ connectionTesting: true, connectionTestResult: null });

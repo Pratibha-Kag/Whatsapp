@@ -31,6 +31,12 @@ export class AutomationsController {
     sendSuccess(res, result.items, 200, result.meta);
   };
 
+  listExecutions = async (req: Request, res: Response): Promise<void> => {
+    const actor = getAutomationActor(req);
+    const items = await this.automationsService.listExecutions(actor);
+    sendSuccess(res, items);
+  };
+
   create = async (req: Request, res: Response): Promise<void> => {
     const actor = getAutomationActor(req);
     const dto = createAutomationDtoSchema.parse(req.body);

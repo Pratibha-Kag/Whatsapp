@@ -12,6 +12,7 @@ import {
   AiAgentService,
   createKnowledgeDtoSchema,
   knowledgeIdParamsSchema,
+  testAiPromptDtoSchema,
   upsertAiAgentDtoSchema,
 } from './aiAgent.service';
 
@@ -84,6 +85,33 @@ export function createAiAgentRouter(options: CreateAiAgentRouterOptions = {}): R
         tenantCustomerId: req.tenantCustomerId ?? null,
       });
       sendSuccess(res, { deleted: true });
+    })
+  );
+
+  router.get(
+    '/logs',
+    asyncHandler(async (req, res) => {
+      if (!req.user) throw new UnauthorizedError();
+      const logs = await service.listLogs({
+        userId: req.user.userId,
+        role: req.user.role,
+        tenantCustomerId: req.tenantCustomerId ?? null,
+      });
+      sendSuccess(res, logs);
+    })
+  );
+
+  router.post(
+    '/test',
+    asyncHandler(async (req, res) => {
+      if (!req.user) throw new UnauthorizedError();
+      const dto = testAiPromptDtoSchema.parse(req.body);
+      const result = await service.testPrompt(dto, {
+        userId: req.user.userId,
+        role: req.user.role,
+        tenantCustomerId: req.tenantCustomerId ?? null,
+      });
+      sendSuccess(res, result);
     })
   );
 

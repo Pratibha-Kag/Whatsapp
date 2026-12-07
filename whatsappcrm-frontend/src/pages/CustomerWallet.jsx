@@ -56,6 +56,7 @@ const CustomerWallet = () => {
         fetchCustomers,
         fetchWallet,
         rechargeCustomerWallet,
+        verifyRazorpayRecharge,
         simulateMessageDeduction,
         updateWalletAutomationSettings,
     } = useAppStore();
@@ -153,11 +154,21 @@ const CustomerWallet = () => {
         setIsPaymentModalOpen(true);
     };
 
+    const loadRazorpayScript = () => new Promise((resolve) => {
+        if (window.Razorpay) {
+            resolve(true);
+            return;
+        }
+        const script = document.createElement('script');
+        script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+        script.onload = () => resolve(true);
+        script.onerror = () => resolve(false);
+        document.body.appendChild(script);
+    });
+
     const handleSimulatedPayment = async () => {
         setIsProcessingPayment(true);
         setPaymentResult(null);
-
-        await new Promise((resolve) => setTimeout(resolve, 450));
 
         const res = await rechargeCustomerWallet({
             customerId: customer.id,
@@ -166,12 +177,61 @@ const CustomerWallet = () => {
             simulateFailure: simulateOutcome === 'failure',
         });
 
+        if (res.requiresRazorpayCheckout && res.order) {
+            const loaded = await loadRazorpayScript();
+            if (!loaded || !window.Razorpay) {
+                setIsProcessingPayment(false);
+                toast.error('Failed to load Razorpay Checkout SDK.');
+                return;
+            }
+            const rzp = new window.Razorpay({
+                key: res.order.keyId,
+                amount: res.order.amountSubunits,
+                currency: res.order.currency,
+                name: customer.companyName || 'WhatsApp CRM',
+                description: 'WhatsApp Messaging Wallet Recharge',
+                order_id: res.order.orderId,
+                handler: async (response) => {
+                    try {
+                        const verified = await verifyRazorpayRecharge({
+                            razorpayOrderId: response.razorpay_order_id,
+                            razorpayPaymentId: response.razorpay_payment_id,
+                            razorpaySignature: response.razorpay_signature,
+                            amount: parsedRecharge,
+                            currency: res.order.currency,
+                        });
+                        setPaymentResult({
+                            ok: true,
+                            title: 'Razorpay Payment Verified',
+                            message: `Added ${formatCurrency(parsedRecharge)} via Razorpay. New balance: ${formatCurrency(verified?.transaction?.balanceAfter ?? customer.walletBalance)}.`,
+                            invoiceNumber: verified?.transaction?.invoiceNumber,
+                        });
+                        toast.success(`Wallet recharged +${formatCurrency(parsedRecharge)}`);
+                    } catch (err) {
+                        setPaymentResult({
+                            ok: false,
+                            title: 'Verification Failed',
+                            message: err?.message || 'Razorpay signature verification failed.',
+                        });
+                        toast.error('Payment verification failed.');
+                    } finally {
+                        setIsProcessingPayment(false);
+                    }
+                },
+                modal: {
+                    ondismiss: () => setIsProcessingPayment(false),
+                },
+            });
+            rzp.open();
+            return;
+        }
+
         setIsProcessingPayment(false);
 
         if (res.ok) {
             setPaymentResult({
                 ok: true,
-                title: 'Simulated Recharge Successful',
+                title: isApiAuthEnabled() ? 'Wallet Recharged' : 'Simulated Recharge Successful',
                 message: `Added ${formatCurrency(parsedRecharge)} via ${paymentMethod}. New balance: ${formatCurrency(res.newBalance)}.`,
                 invoiceNumber: res.transaction?.invoiceNumber,
             });
@@ -179,10 +239,10 @@ const CustomerWallet = () => {
         } else {
             setPaymentResult({
                 ok: false,
-                title: 'Simulated Payment Failed',
-                message: res.error || 'Payment declined in demo simulation. Wallet balance was not changed.',
+                title: 'Payment Failed',
+                message: res.error || 'Payment declined. Wallet balance was not changed.',
             });
-            toast.error('Simulated recharge failed');
+            toast.error('Recharge failed');
         }
     };
 

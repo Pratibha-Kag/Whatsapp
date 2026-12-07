@@ -14,6 +14,10 @@ import {
     ShoppingBag,
     Activity,
     Download,
+    Upload,
+    Plus,
+    Edit3,
+    Trash2,
     ChevronLeft,
     ChevronRight,
     ChevronsLeft,
@@ -37,7 +41,7 @@ const CHANNEL_BADGES = {
 
 const Contacts = () => {
     const navigate = useNavigate();
-    const { role, user, selectedAccount, contacts, leads, customers, fetchContacts, fetchLeads, fetchCustomers } = useAppStore();
+    const { role, user, selectedAccount, contacts, leads, customers, fetchContacts, fetchLeads, fetchCustomers, addContact, updateContact, deleteContact, bulkImportContacts } = useAppStore();
     const { openOrCreateConversationForLead } = useWhatsAppStore();
 
     const normalizedRole = normalizeRoleKey(role);
@@ -94,6 +98,13 @@ const Contacts = () => {
 
     const [selectedContact, setSelectedContact] = useState(null);
     const [activeTab, setActiveTab] = useState('Profile');
+    const [contactFormOpen, setContactFormOpen] = useState(false);
+    const [editingContact, setEditingContact] = useState(null);
+    const [contactForm, setContactForm] = useState({ name: '', phone: '', email: '', companyName: '', label: '', dateOfBirth: '' });
+    const [isSavingContact, setIsSavingContact] = useState(false);
+    const [importModalOpen, setImportModalOpen] = useState(false);
+    const [importRows, setImportRows] = useState([]);
+    const [isImporting, setIsImporting] = useState(false);
 
     const scopedCustomerId = resolveScopedCustomerId(role, selectedAccount, customerFilter, user);
 
@@ -178,6 +189,126 @@ const Contacts = () => {
 
     const roleInboxPath = `/${getRolePath(role)}/inbox`;
 
+    const openCreateContactModal = () => {
+        setEditingContact(null);
+        setContactForm({ name: '', phone: '', email: '', companyName: '', label: '', dateOfBirth: '' });
+        setContactFormOpen(true);
+    };
+
+    const openEditContactModal = (contact) => {
+        setEditingContact(contact);
+        setContactForm({
+            name: contact.name || '',
+            phone: contact.phone || '',
+            email: contact.email || '',
+            companyName: contact.companyName || '',
+            label: contact.label || '',
+            dateOfBirth: contact.dateOfBirth ? String(contact.dateOfBirth).slice(0, 10) : '',
+        });
+        setContactFormOpen(true);
+    };
+
+    const handleSaveContact = async (e) => {
+        e.preventDefault();
+        if (!contactForm.name.trim() || !contactForm.phone.trim()) {
+            toast.error('Name and phone are required.');
+            return;
+        }
+        setIsSavingContact(true);
+        try {
+            const payload = {
+                ...contactForm,
+                customerId: scopedCustomerId !== 'All' && scopedCustomerId !== '__unassigned__' ? scopedCustomerId : undefined,
+                dateOfBirth: contactForm.dateOfBirth || null,
+            };
+            if (editingContact) {
+                await updateContact(editingContact.id, payload);
+                toast.success('Contact updated successfully.');
+            } else {
+                await addContact(payload);
+                toast.success('Contact added successfully.');
+            }
+            setContactFormOpen(false);
+            setEditingContact(null);
+        } catch (err) {
+            toast.error(err?.message || 'Failed to save contact.');
+        } finally {
+            setIsSavingContact(false);
+        }
+    };
+
+    const handleDeleteContact = async (contact) => {
+        if (!window.confirm(`Delete contact "${contact.name}"?`)) return;
+        try {
+            await deleteContact(contact.id);
+            if (selectedContact?.id === contact.id) setSelectedContact(null);
+            toast.success('Contact deleted.');
+        } catch (err) {
+            toast.error(err?.message || 'Failed to delete contact.');
+        }
+    };
+
+    const handleCsvFileChange = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            const text = String(ev.target?.result || '');
+            const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+            if (lines.length < 2) {
+                toast.error('CSV must include a header row and at least one contact row.');
+                return;
+            }
+            const splitLine = (line) => line.split(',').map((v) => v.replace(/^"|"$/g, '').trim());
+            const headers = splitLine(lines[0]).map((h) => h.toLowerCase());
+            const idx = (keys) => headers.findIndex((h) => keys.some((k) => h.includes(k)));
+            const nameIdx = idx(['name', 'full']);
+            const phoneIdx = idx(['phone', 'mobile', 'whatsapp']);
+            const emailIdx = idx(['email', 'mail']);
+            const companyIdx = idx(['company', 'business']);
+            const labelIdx = idx(['label', 'tag']);
+            const dobIdx = idx(['dob', 'birth']);
+
+            if (phoneIdx < 0) {
+                toast.error('CSV header must contain a Phone / Mobile / WhatsApp column.');
+                return;
+            }
+
+            const parsed = lines.slice(1).map((line) => {
+                const cols = splitLine(line);
+                return {
+                    name: (nameIdx >= 0 ? cols[nameIdx] : '') || 'Contact',
+                    phone: cols[phoneIdx] || '',
+                    email: emailIdx >= 0 && cols[emailIdx] ? cols[emailIdx] : null,
+                    companyName: companyIdx >= 0 && cols[companyIdx] ? cols[companyIdx] : null,
+                    label: labelIdx >= 0 && cols[labelIdx] ? cols[labelIdx] : null,
+                    dateOfBirth: dobIdx >= 0 && cols[dobIdx] ? cols[dobIdx] : null,
+                };
+            }).filter((r) => r.phone.length >= 6);
+
+            setImportRows(parsed);
+            if (parsed.length === 0) {
+                toast.warning('No valid phone numbers found in CSV.');
+            }
+        };
+        reader.readAsText(file);
+    };
+
+    const handleConfirmImport = async () => {
+        if (importRows.length === 0) return;
+        setIsImporting(true);
+        try {
+            const res = await bulkImportContacts(importRows, scopedCustomerId);
+            toast.success(`Imported ${res?.imported ?? 0}, updated ${res?.updated ?? 0} contact(s).`);
+            setImportModalOpen(false);
+            setImportRows([]);
+        } catch (err) {
+            toast.error(err?.message || 'Contact import failed.');
+        } finally {
+            setIsImporting(false);
+        }
+    };
+
     return (
         <div className="min-h-full text-[#182B36] p-3 sm:p-6 md:p-8 relative w-full min-w-0">
             <div className="w-full max-w-[1500px] mx-auto flex flex-col min-w-0">
@@ -194,14 +325,32 @@ const Contacts = () => {
                         </p>
                     </div>
                     {!isAgent && (
-                        <button
-                            type="button"
-                            onClick={handleExportContacts}
-                            className="glass-btn-secondary px-4 sm:px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider inline-flex items-center justify-center gap-2 w-full sm:w-auto shrink-0 shadow-sm"
-                        >
-                            <Download size={15} />
-                            <span>Export Contact</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
+                            <button
+                                type="button"
+                                onClick={openCreateContactModal}
+                                className="glass-btn-primary px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider inline-flex items-center justify-center gap-2 shadow-sm"
+                            >
+                                <Plus size={15} />
+                                <span>Add Contact</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => { setImportRows([]); setImportModalOpen(true); }}
+                                className="glass-btn-secondary px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider inline-flex items-center justify-center gap-2 shadow-sm"
+                            >
+                                <Upload size={15} />
+                                <span>Import CSV</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleExportContacts}
+                                className="glass-btn-secondary px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider inline-flex items-center justify-center gap-2 shadow-sm"
+                            >
+                                <Download size={15} />
+                                <span>Export</span>
+                            </button>
+                        </div>
                     )}
                 </div>
 
@@ -584,16 +733,40 @@ const Contacts = () => {
                                                     <td className="px-3.5 py-3 sm:px-6 sm:py-4 text-xs font-medium text-[#486581]">{contact.lastContacted}</td>
                                                 )}
                                                 <td className="px-3.5 py-3 sm:px-6 sm:py-4 text-right">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setSelectedContact(contact);
-                                                            setActiveTab('Profile');
-                                                        }}
-                                                        className="glass-btn-secondary px-3 sm:px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-1.5 ml-auto shadow-sm"
-                                                    >
-                                                        <Eye size={14} /> <span>View</span>
-                                                    </button>
+                                                    <div className="inline-flex items-center justify-end gap-1.5">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setSelectedContact(contact);
+                                                                setActiveTab('Profile');
+                                                            }}
+                                                            className="glass-btn-secondary px-3 py-1.5 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-1.5 shadow-sm"
+                                                        >
+                                                            <Eye size={14} /> <span>View</span>
+                                                        </button>
+                                                        {!isAgent && (
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openEditContactModal(contact)}
+                                                                    aria-label={`Edit ${contact.name}`}
+                                                                    className="glass-btn-secondary p-1.5 rounded-xl text-xs font-bold transition-all shadow-sm"
+                                                                    title="Edit Contact"
+                                                                >
+                                                                    <Edit3 size={14} />
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleDeleteContact(contact)}
+                                                                    aria-label={`Delete ${contact.name}`}
+                                                                    className="p-1.5 rounded-xl text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-all shadow-sm"
+                                                                    title="Delete Contact"
+                                                                >
+                                                                    <Trash2 size={14} />
+                                                                </button>
+                                                            </>
+                                                        )}
+                                                    </div>
                                                 </td>
                                             </tr>
                                         );
@@ -861,6 +1034,97 @@ const Contacts = () => {
                                 className="flex-1 py-2.5 px-4 glass-btn-primary font-bold rounded-xl transition-all text-xs uppercase tracking-wider shadow-md"
                             >
                                 View Inbox
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Add / Edit Contact Modal */}
+            {contactFormOpen && (
+                <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md z-50 flex items-center justify-center p-4">
+                    <form onSubmit={handleSaveContact} className="w-full max-w-md glass-modal-dialog rounded-2xl p-6 space-y-4 shadow-2xl">
+                        <div className="flex items-center justify-between border-b border-sky-100/70 pb-3">
+                            <h2 className="text-lg font-extrabold text-[#182B36]">
+                                {editingContact ? 'Edit Contact' : 'Add New Contact'}
+                            </h2>
+                            <button type="button" onClick={() => setContactFormOpen(false)} className="p-1 text-[#486581] hover:text-[#182B36]">
+                                <X size={18} />
+                            </button>
+                        </div>
+                        <div className="space-y-3 text-xs">
+                            <div>
+                                <label className="font-bold text-[#486581] block mb-1">Full Name *</label>
+                                <input type="text" required value={contactForm.name} onChange={(e) => setContactForm((p) => ({ ...p, name: e.target.value }))} className="glass-input w-full rounded-xl px-3 py-2 text-sm text-[#182B36]" />
+                            </div>
+                            <div>
+                                <label className="font-bold text-[#486581] block mb-1">WhatsApp / Phone *</label>
+                                <input type="text" required placeholder="+919876543210" value={contactForm.phone} onChange={(e) => setContactForm((p) => ({ ...p, phone: e.target.value }))} className="glass-input w-full rounded-xl px-3 py-2 text-sm text-[#182B36]" />
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="font-bold text-[#486581] block mb-1">Email</label>
+                                    <input type="email" value={contactForm.email} onChange={(e) => setContactForm((p) => ({ ...p, email: e.target.value }))} className="glass-input w-full rounded-xl px-3 py-2 text-sm text-[#182B36]" />
+                                </div>
+                                <div>
+                                    <label className="font-bold text-[#486581] block mb-1">Date of Birth</label>
+                                    <input type="date" value={contactForm.dateOfBirth} onChange={(e) => setContactForm((p) => ({ ...p, dateOfBirth: e.target.value }))} className="glass-input w-full rounded-xl px-3 py-2 text-sm text-[#182B36]" />
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="font-bold text-[#486581] block mb-1">Company</label>
+                                    <input type="text" value={contactForm.companyName} onChange={(e) => setContactForm((p) => ({ ...p, companyName: e.target.value }))} className="glass-input w-full rounded-xl px-3 py-2 text-sm text-[#182B36]" />
+                                </div>
+                                <div>
+                                    <label className="font-bold text-[#486581] block mb-1">Label / Tag</label>
+                                    <input type="text" placeholder="VIP, Lead, Customer" value={contactForm.label} onChange={(e) => setContactForm((p) => ({ ...p, label: e.target.value }))} className="glass-input w-full rounded-xl px-3 py-2 text-sm text-[#182B36]" />
+                                </div>
+                            </div>
+                        </div>
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-sky-100/70">
+                            <button type="button" onClick={() => setContactFormOpen(false)} className="glass-btn-secondary px-4 py-2 rounded-xl text-xs font-bold">Cancel</button>
+                            <button type="submit" disabled={isSavingContact} className="glass-btn-primary px-5 py-2 rounded-xl text-xs font-bold disabled:opacity-50">
+                                {isSavingContact ? 'Saving...' : 'Save Contact'}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {/* Import Contacts CSV Modal */}
+            {importModalOpen && (
+                <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md z-50 flex items-center justify-center p-4">
+                    <div className="w-full max-w-lg glass-modal-dialog rounded-2xl p-6 space-y-4 shadow-2xl">
+                        <div className="flex items-center justify-between border-b border-sky-100/70 pb-3">
+                            <h2 className="text-lg font-extrabold text-[#182B36]">Import Contacts (CSV)</h2>
+                            <button type="button" onClick={() => setImportModalOpen(false)} className="p-1 text-[#486581] hover:text-[#182B36]">
+                                <X size={18} />
+                            </button>
+                        </div>
+                        <p className="text-xs text-[#486581]">
+                            Upload a CSV file with columns: <span className="font-bold text-[#182B36]">Name, Phone, Email, Company, Label, DOB</span> (Phone is required).
+                        </p>
+                        <input
+                            type="file"
+                            accept=".csv,text/csv"
+                            onChange={handleCsvFileChange}
+                            className="block w-full text-xs text-[#182B36] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#0085F5] file:text-white hover:file:bg-[#0072D6]"
+                        />
+                        {importRows.length > 0 && (
+                            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold">
+                                Ready to import {importRows.length} valid contact(s). Duplicate phones in this workspace will be updated automatically.
+                            </div>
+                        )}
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-sky-100/70">
+                            <button type="button" onClick={() => setImportModalOpen(false)} className="glass-btn-secondary px-4 py-2 rounded-xl text-xs font-bold">Cancel</button>
+                            <button
+                                type="button"
+                                disabled={importRows.length === 0 || isImporting}
+                                onClick={handleConfirmImport}
+                                className="glass-btn-primary px-5 py-2 rounded-xl text-xs font-bold disabled:opacity-50"
+                            >
+                                {isImporting ? 'Importing...' : `Import ${importRows.length || ''} Contacts`}
                             </button>
                         </div>
                     </div>

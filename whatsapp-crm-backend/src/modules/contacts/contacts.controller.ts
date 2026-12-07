@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import { UnauthorizedError } from '../../common/errors/AppError';
 import { sendSuccess } from '../../common/responses/apiResponse';
 import {
+  bulkImportContactsDtoSchema,
   contactIdParamsSchema,
   createContactDtoSchema,
   listContactsQuerySchema,
@@ -43,6 +44,13 @@ export class ContactsController {
     const dto = createContactDtoSchema.parse(req.body);
     const created = await this.contactsService.create(dto, actor);
     sendSuccess(res, created, 201);
+  };
+
+  bulkImport = async (req: Request, res: Response): Promise<void> => {
+    const actor = getContactActor(req);
+    const dto = bulkImportContactsDtoSchema.parse(req.body);
+    const result = await this.contactsService.bulkImport(dto, actor);
+    sendSuccess(res, result, 201);
   };
 
   update = async (req: Request, res: Response): Promise<void> => {

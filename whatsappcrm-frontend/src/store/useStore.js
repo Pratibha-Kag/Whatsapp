@@ -783,10 +783,10 @@ const useAppStore = create((set, get) => {
         },
 
         // Phase 04: Customer Wallet, Usage Deduction & Billing Actions
-        rechargeCustomerWallet: async ({ customerId, amount, paymentMethod, simulateFailure = false, note = '' }) => {
+        rechargeCustomerWallet: async ({ customerId, amount, paymentMethod, simulateFailure = false, note = '', currency = 'INR' }) => {
             const numericAmount = Number(Number(amount).toFixed(2));
             if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
-                return { ok: false, error: 'Enter a valid recharge amount greater than $0.00.' };
+                return { ok: false, error: 'Enter a valid recharge amount greater than 0.' };
             }
 
             if (isApiAuthEnabled()) {
@@ -794,8 +794,16 @@ const useAppStore = create((set, get) => {
                     const intentRes = await api.post('/wallet/recharge-intent', {
                         amount: numericAmount,
                         paymentMethod,
+                        currency,
                     });
                     const intent = intentRes?.data;
+                    if (intent?.gateway === 'razorpay' && intent?.orderId && intent?.keyId) {
+                        return {
+                            ok: true,
+                            requiresRazorpayCheckout: true,
+                            order: intent,
+                        };
+                    }
                     const webhookRes = await api.post('/wallet/webhook', {
                         customerId,
                         gatewayReference: intent.gatewayReference,
@@ -1403,6 +1411,136 @@ const useAppStore = create((set, get) => {
             const normalized = Array.isArray(res?.data) ? res.data.map(normalizeApiContact) : [];
             set({ contacts: normalized });
             return normalized;
+        },
+
+        addContact: async (contactData) => {
+            const normalizedPhone = normalizePhoneToE164(contactData.phone) || String(contactData.phone || '').trim();
+            if (isApiAuthEnabled()) {
+                const res = await api.post('/contacts', {
+                    ...(contactData.customerId ? { customerId: contactData.customerId } : {}),
+                    name: String(contactData.name || '').trim(),
+                    phone: normalizedPhone,
+                    ...(contactData.email ? { email: String(contactData.email).trim() } : {}),
+                    ...(contactData.companyName ? { companyName: String(contactData.companyName).trim() } : {}),
+                    channel: contactData.channel || 'WhatsApp',
+                    ...(contactData.label ? { label: String(contactData.label).trim() } : {}),
+                    consentStatus: contactData.consentStatus || 'Consent_Pending',
+                    ...(contactData.dateOfBirth ? { dateOfBirth: contactData.dateOfBirth } : {}),
+                });
+                const created = normalizeApiContact(res?.data);
+                set((state) => ({ contacts: [created, ...state.contacts] }));
+                return created;
+            }
+            const localContact = {
+                id: `cnt-${Date.now()}`,
+                customerId: contactData.customerId || get().selectedAccount?.id || 'cust-001',
+                name: contactData.name,
+                phone: normalizedPhone,
+                email: contactData.email || '',
+                companyName: contactData.companyName || '',
+                channel: contactData.channel || 'WhatsApp',
+                source: 'Manual',
+                label: contactData.label || 'New',
+                consentStatus: contactData.consentStatus || 'Consent Pending',
+                dateOfBirth: contactData.dateOfBirth || null,
+                lastContacted: 'Just now',
+                customerSince: new Date().toLocaleDateString(),
+            };
+            set((state) => {
+                const next = [localContact, ...state.contacts];
+                localStorage.setItem('demo_contacts', JSON.stringify(next));
+                return { contacts: next };
+            });
+            return localContact;
+        },
+
+        updateContact: async (contactId, updates) => {
+            if (isApiAuthEnabled()) {
+                const payload = {
+                    ...(updates.name !== undefined ? { name: updates.name } : {}),
+                    ...(updates.phone !== undefined ? { phone: normalizePhoneToE164(updates.phone) || updates.phone } : {}),
+                    ...(updates.email !== undefined ? { email: updates.email || null } : {}),
+                    ...(updates.companyName !== undefined ? { companyName: updates.companyName || null } : {}),
+                    ...(updates.label !== undefined ? { label: updates.label || null } : {}),
+                    ...(updates.consentStatus !== undefined ? { consentStatus: updates.consentStatus } : {}),
+                    ...(updates.dateOfBirth !== undefined ? { dateOfBirth: updates.dateOfBirth || null } : {}),
+                };
+                const res = await api.patch(`/contacts/${contactId}`, payload);
+                const updated = normalizeApiContact(res?.data);
+                set((state) => ({
+                    contacts: state.contacts.map((c) => (c.id === contactId ? updated : c)),
+                }));
+                return updated;
+            }
+            let updatedContact = null;
+            set((state) => {
+                const next = state.contacts.map((c) => {
+                    if (c.id !== contactId) return c;
+                    updatedContact = { ...c, ...updates };
+                    return updatedContact;
+                });
+                localStorage.setItem('demo_contacts', JSON.stringify(next));
+                return { contacts: next };
+            });
+            return updatedContact;
+        },
+
+        deleteContact: async (contactId) => {
+            if (isApiAuthEnabled()) {
+                await api.delete(`/contacts/${contactId}`);
+                set((state) => ({
+                    contacts: state.contacts.filter((c) => c.id !== contactId),
+                }));
+                return { deleted: true };
+            }
+            set((state) => {
+                const next = state.contacts.filter((c) => c.id !== contactId);
+                localStorage.setItem('demo_contacts', JSON.stringify(next));
+                return { contacts: next };
+            });
+            return { deleted: true };
+        },
+
+        bulkImportContacts: async (rows, customerId = null) => {
+            if (isApiAuthEnabled()) {
+                const res = await api.post('/contacts/import', {
+                    ...(customerId && customerId !== 'All' ? { customerId } : {}),
+                    contacts: rows,
+                });
+                await get().fetchContacts();
+                return res?.data;
+            }
+            const added = rows.map((r, idx) => ({
+                id: `cnt-imp-${Date.now()}-${idx}`,
+                customerId: customerId || get().selectedAccount?.id || 'cust-001',
+                name: r.name,
+                phone: normalizePhoneToE164(r.phone) || r.phone,
+                email: r.email || '',
+                companyName: r.companyName || '',
+                channel: r.channel || 'WhatsApp',
+                source: 'CSV Import',
+                label: r.label || 'Imported',
+                consentStatus: 'Consent Pending',
+                lastContacted: 'Imported',
+            }));
+            set((state) => {
+                const next = [...added, ...state.contacts];
+                localStorage.setItem('demo_contacts', JSON.stringify(next));
+                return { contacts: next };
+            });
+            return { imported: added.length, updated: 0, skipped: 0, total: rows.length };
+        },
+
+        verifyRazorpayRecharge: async ({ razorpayOrderId, razorpayPaymentId, razorpaySignature, amount, currency = 'INR' }) => {
+            const res = await api.post('/wallet/razorpay-verify', {
+                razorpayOrderId,
+                razorpayPaymentId,
+                razorpaySignature,
+                amount,
+                currency,
+            });
+            await get().fetchWallet();
+            return res?.data;
         },
 
         // Phase 05: CRM Contacts, Leads, Duplicate Handling & Lead Source Integrations (Strictly Tenant-Scoped)

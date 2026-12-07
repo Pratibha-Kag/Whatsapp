@@ -43,7 +43,18 @@ export const updateWalletAutomationDtoSchema = z
 export const rechargeIntentDtoSchema = z
   .object({
     amount: z.coerce.number().positive('Amount must be greater than 0').max(100000),
-    paymentMethod: z.string().trim().min(2).max(64).default('Stripe'),
+    paymentMethod: z.string().trim().min(2).max(64).default('Razorpay'),
+    currency: z.string().trim().min(3).max(8).default('INR'),
+  })
+  .strict();
+
+export const razorpayVerifyDtoSchema = z
+  .object({
+    razorpayOrderId: z.string().trim().min(4).max(191),
+    razorpayPaymentId: z.string().trim().min(4).max(191),
+    razorpaySignature: z.string().trim().min(8).max(256),
+    amount: z.coerce.number().positive('Amount must be greater than 0').max(100000),
+    currency: z.string().trim().min(3).max(8).default('INR'),
   })
   .strict();
 
@@ -52,7 +63,7 @@ export const walletWebhookDtoSchema = z
     customerId: z.string().uuid('Valid customerId is required'),
     gatewayReference: z.string().trim().min(4).max(191),
     amount: z.coerce.number().positive('Amount must be greater than 0').max(100000),
-    paymentMethod: z.string().trim().min(2).max(64).default('Stripe'),
+    paymentMethod: z.string().trim().min(2).max(64).default('Razorpay'),
     status: z.enum(['Success', 'Failed']).default('Success'),
     invoiceNumber: z.string().trim().max(64).optional(),
     note: z.string().trim().max(255).optional(),
@@ -62,4 +73,5 @@ export const walletWebhookDtoSchema = z
 export type ListWalletTxQuery = z.infer<typeof listWalletTxQuerySchema>;
 export type UpdateWalletAutomationDto = z.infer<typeof updateWalletAutomationDtoSchema>;
 export type RechargeIntentDto = z.infer<typeof rechargeIntentDtoSchema>;
+export type RazorpayVerifyDto = z.infer<typeof razorpayVerifyDtoSchema>;
 export type WalletWebhookDto = z.infer<typeof walletWebhookDtoSchema>;

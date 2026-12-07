@@ -4,6 +4,7 @@ import { ACTIVE_ROLES, type ActiveRole } from '../../common/constants/roles';
 import { BadRequestError, NotFoundError } from '../../common/errors/AppError';
 import { buildPaginationMeta, paginationQuerySchema } from '../../common/utils/pagination';
 import { getPrismaClient } from '../../config/database';
+import type { AutomationsService } from '../automations/automations.service';
 
 export const appointmentStatusEnum = z.enum([
   'Scheduled',
@@ -27,6 +28,7 @@ export const createAppointmentDtoSchema = z
   .object({
     customerId: z.string().uuid().optional(),
     contactId: z.string().uuid().nullable().optional(),
+    externalAppointmentId: z.string().trim().max(128).nullable().optional(),
     customerName: z.string().trim().min(1).max(191),
     phone: z.string().trim().min(6).max(32),
     appointmentType: z.string().trim().min(2).max(128),
@@ -59,7 +61,10 @@ export interface OpsActorContext {
 }
 
 export class AppointmentsService {
-  constructor(private readonly getPrisma: () => PrismaClient = getPrismaClient) {}
+  constructor(
+    private readonly getPrisma: () => PrismaClient = getPrismaClient,
+    private readonly automationsService?: AutomationsService
+  ) {}
 
   private resolveCustomerId(dtoCustomerId: string | undefined, actor: OpsActorContext): string {
     const customerId =
@@ -96,10 +101,11 @@ export class AppointmentsService {
   async create(dto: z.infer<typeof createAppointmentDtoSchema>, actor: OpsActorContext) {
     const prisma = this.getPrisma();
     const customerId = this.resolveCustomerId(dto.customerId, actor);
-    return prisma.appointment.create({
+    const created = await prisma.appointment.create({
       data: {
         customerId,
         contactId: dto.contactId ?? null,
+        externalAppointmentId: dto.externalAppointmentId ?? null,
         customerName: dto.customerName,
         phone: dto.phone,
         appointmentType: dto.appointmentType,
@@ -111,6 +117,12 @@ export class AppointmentsService {
         notes: dto.notes ?? null,
       },
     });
+
+    if (this.automationsService) {
+      await this.automationsService.handleAppointmentBooked(created).catch(() => {});
+    }
+
+    return created;
   }
 
   async update(
@@ -129,15 +141,33 @@ export class AppointmentsService {
     });
     if (!existing) throw new NotFoundError('Appointment not found');
 
-    return prisma.appointment.update({
+    const prevStatus = existing.status;
+    const scheduleChanged =
+      (dto.scheduledDate !== undefined && dto.scheduledDate !== existing.scheduledDate) ||
+      (dto.scheduledTime !== undefined && dto.scheduledTime !== existing.scheduledTime);
+
+    const nextStatus =
+      dto.status ?? (scheduleChanged ? 'Rescheduled' : existing.status);
+
+    const updated = await prisma.appointment.update({
       where: { id },
       data: {
         ...(dto.counselorName !== undefined ? { counselorName: dto.counselorName } : {}),
         ...(dto.scheduledDate !== undefined ? { scheduledDate: dto.scheduledDate } : {}),
         ...(dto.scheduledTime !== undefined ? { scheduledTime: dto.scheduledTime } : {}),
-        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.status !== undefined || scheduleChanged ? { status: nextStatus } : {}),
         ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
       },
     });
+
+    if (this.automationsService) {
+      if (updated.status === 'Cancelled' && prevStatus !== 'Cancelled') {
+        await this.automationsService.handleAppointmentCancelled(updated).catch(() => {});
+      } else if (scheduleChanged || updated.status === 'Rescheduled') {
+        await this.automationsService.handleAppointmentRescheduled(updated).catch(() => {});
+      }
+    }
+
+    return updated;
   }
 }

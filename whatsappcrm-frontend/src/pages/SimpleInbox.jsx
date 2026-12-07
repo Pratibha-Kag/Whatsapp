@@ -10,6 +10,7 @@ import {
     FileText, Megaphone, Zap, Clock, ShieldAlert, Edit
 } from 'lucide-react';
 import useWhatsAppStore from '../store/useWhatsAppStore';
+import { isApiAuthEnabled } from '../services/api';
 import { getSocketClient } from '../services/socket';
 import useAppStore, { normalizeRoleKey } from '../store/useStore';
 import { resolveScopedCustomerId } from '../lib/crmUtils';
@@ -815,27 +816,31 @@ const SimpleInbox = () => {
                                                     <span className="hidden md:inline">{selectedConv.optedOut ? 'Opted Out' : 'Simulate STOP'}</span>
                                                 </button>
 
-                                                <button
-                                                    onClick={() => {
-                                                        simulateCustomerReply(selectedConv.id);
-                                                        toast.success('Simulated customer reply received!');
-                                                    }}
-                                                    className="w-8 h-8 sm:w-auto sm:h-auto justify-center bg-[#111318] border border-[#2D333B] hover:border-[#8B5CF6] text-xs lg:!text-[11px] 2xl:!text-xs font-bold text-slate-200 hover:text-white sm:px-3 sm:py-1.5 lg:px-2 lg:py-1 2xl:px-2.5 2xl:py-1.5 whitespace-nowrap rounded-lg sm:rounded-xl transition-all flex items-center gap-1.5 lg:gap-1 2xl:gap-1.5 active:scale-95 shadow-sm"
-                                                    title="Simulate an incoming response from this customer"
-                                                >
-                                                    <Bot size={14} className="text-[#8B5CF6]" />
-                                                    <span className="hidden sm:inline">Simulate Reply</span>
-                                                </button>
+                                                {!isApiAuthEnabled() && (
+                                                    <>
+                                                        <button
+                                                            onClick={() => {
+                                                                simulateCustomerReply(selectedConv.id);
+                                                                toast.success('Simulated customer reply received!');
+                                                            }}
+                                                            className="w-8 h-8 sm:w-auto sm:h-auto justify-center bg-[#111318] border border-[#2D333B] hover:border-[#8B5CF6] text-xs lg:!text-[11px] 2xl:!text-xs font-bold text-slate-200 hover:text-white sm:px-3 sm:py-1.5 lg:px-2 lg:py-1 2xl:px-2.5 2xl:py-1.5 whitespace-nowrap rounded-lg sm:rounded-xl transition-all flex items-center gap-1.5 lg:gap-1 2xl:gap-1.5 active:scale-95 shadow-sm"
+                                                            title="Simulate an incoming response from this customer"
+                                                        >
+                                                            <Bot size={14} className="text-[#8B5CF6]" />
+                                                            <span className="hidden sm:inline">Simulate Reply</span>
+                                                        </button>
 
-                                                <button
-                                                    onClick={handleSendTestFailed}
-                                                    className="w-8 h-8 sm:w-auto sm:h-auto justify-center bg-[#111318] border border-[#2D333B] hover:border-rose-500/50 text-xs lg:!text-[11px] 2xl:!text-xs font-bold text-rose-300 sm:px-3 sm:py-1.5 lg:px-2 lg:py-1 2xl:px-2.5 2xl:py-1.5 whitespace-nowrap rounded-lg sm:rounded-xl transition-all flex items-center gap-1.5 lg:gap-1 2xl:gap-1.5 active:scale-95"
-                                                    title="Trigger an outgoing failed message to test retry"
-                                                    aria-label="Test Failed Msg"
-                                                >
-                                                    <AlertCircle size={14} className="text-rose-400" />
-                                                    <span className="hidden sm:inline">Test Failed Msg</span>
-                                                </button>
+                                                        <button
+                                                            onClick={handleSendTestFailed}
+                                                            className="w-8 h-8 sm:w-auto sm:h-auto justify-center bg-[#111318] border border-[#2D333B] hover:border-rose-500/50 text-xs lg:!text-[11px] 2xl:!text-xs font-bold text-rose-300 sm:px-3 sm:py-1.5 lg:px-2 lg:py-1 2xl:px-2.5 2xl:py-1.5 whitespace-nowrap rounded-lg sm:rounded-xl transition-all flex items-center gap-1.5 lg:gap-1 2xl:gap-1.5 active:scale-95"
+                                                            title="Trigger an outgoing failed message to test retry"
+                                                            aria-label="Test Failed Msg"
+                                                        >
+                                                            <AlertCircle size={14} className="text-rose-400" />
+                                                            <span className="hidden sm:inline">Test Failed Msg</span>
+                                                        </button>
+                                                    </>
+                                                )}
                                             </div>
                                         </div>
                                     </div>

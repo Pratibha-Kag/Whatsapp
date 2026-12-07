@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import useAppStore, { getRolePath, normalizeRoleKey } from '../store/useStore';
+import { apiRequest, isApiAuthEnabled } from '../services/api';
 import { buildDefaultIntegrationsForCustomer } from '../mock/mockData';
 import { toast } from '../components/ui/Toast';
 import ExternalConfigModal from '../components/integrations/ExternalConfigModal';
@@ -344,9 +345,51 @@ const ExternalSoftwareIntegrations = () => {
 
     // F2 Spec: REST API, Webhooks, Reconciliation & Backfill States
     const [apiKey, setApiKey] = useState(`sk_live_${activeCustomerId}_${Math.random().toString(36).substring(2, 10)}`);
+    const [workspaceKeys, setWorkspaceKeys] = useState([]);
+    const [ingestEndpointUrl, setIngestEndpointUrl] = useState(`${(import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000/api/v1').replace(/\/+$/, '')}/ingest/events`);
+    const [apiLogs, setApiLogs] = useState([]);
+    const [sampleEventTab, setSampleEventTab] = useState('appointment.booked');
+    const [isTestingInbound, setIsTestingInbound] = useState(false);
     const [isReconciling, setIsReconciling] = useState(false);
     const [isBackfilling, setIsBackfilling] = useState(false);
     const [writeBackEnabled, setWriteBackEnabled] = useState(true);
+
+    const loadApiKeysAndLogs = async () => {
+        if (!isApiAuthEnabled()) return;
+        const query = activeCustomerId && activeCustomerId !== 'All' && activeCustomerId !== 'platform'
+            ? `?customerId=${encodeURIComponent(activeCustomerId)}`
+            : '';
+        try {
+            const [keysRes, logsRes] = await Promise.all([
+                apiRequest(`/external-integrations/api-keys${query}`),
+                apiRequest(`/external-integrations/logs${query}`),
+            ]);
+            const keysData = keysRes?.data;
+            if (keysData?.ingestUrl) setIngestEndpointUrl(keysData.ingestUrl);
+            if (Array.isArray(keysData?.keys)) setWorkspaceKeys(keysData.keys);
+            if (Array.isArray(logsRes?.data)) {
+                setApiLogs(logsRes.data.map((l) => ({
+                    id: l.id,
+                    customerId: l.customerId,
+                    softwareName: l.integration?.softwareName || 'External Software API',
+                    action: l.action,
+                    recordsProcessed: l.recordsProcessed,
+                    successRecords: l.successRecords,
+                    failedRecords: l.failedRecords,
+                    status: l.status,
+                    message: l.message,
+                    date: String(l.createdAt || '').slice(0, 10),
+                    timestamp: l.createdAt ? new Date(l.createdAt).toLocaleString() : '',
+                })));
+            }
+        } catch {
+            // Non-fatal in case workspace has no keys yet
+        }
+    };
+
+    useEffect(() => {
+        loadApiKeysAndLogs();
+    }, [activeCustomerId]);
 
     const [previewTab, setPreviewTab] = useState('customers'); // 'customers' | 'appointments' | 'payments'
     const [logSearch, setLogSearch] = useState('');
@@ -380,9 +423,9 @@ const ExternalSoftwareIntegrations = () => {
 
     const filteredLogs = useMemo(() => {
         const q = logSearch.trim().toLowerCase();
-        return externalSyncLogs.filter((log) => {
-            if (isCustomerAdmin && log.customerId !== activeCustomerId) return false;
-            if (isSuperAdmin && log.customerId !== activeCustomerId) return false;
+        const sourceLogs = isApiAuthEnabled() ? apiLogs : externalSyncLogs;
+        return sourceLogs.filter((log) => {
+            if (!isApiAuthEnabled() && (isCustomerAdmin || isSuperAdmin) && log.customerId !== activeCustomerId) return false;
             if (logStatusFilter !== 'All' && log.status !== logStatusFilter) return false;
             if (logDateFrom && log.date < logDateFrom) return false;
             if (logDateTo && log.date > logDateTo) return false;
@@ -396,7 +439,7 @@ const ExternalSoftwareIntegrations = () => {
             }
             return true;
         });
-    }, [externalSyncLogs, isCustomerAdmin, isSuperAdmin, activeCustomerId, logStatusFilter, logDateFrom, logDateTo, logSearch]);
+    }, [apiLogs, externalSyncLogs, isCustomerAdmin, isSuperAdmin, activeCustomerId, logStatusFilter, logDateFrom, logDateTo, logSearch]);
 
     if (!canView) {
         return (
@@ -414,10 +457,135 @@ const ExternalSoftwareIntegrations = () => {
         );
     }
 
-    const handleRotateApiKey = () => {
+    const handleRotateApiKey = async () => {
+        if (isApiAuthEnabled()) {
+            try {
+                const query = activeCustomerId && activeCustomerId !== 'All' && activeCustomerId !== 'platform'
+                    ? `?customerId=${encodeURIComponent(activeCustomerId)}`
+                    : '';
+                const res = await apiRequest(`/external-integrations/api-keys${query}`, {
+                    method: 'POST',
+                    body: { name: `Workspace Key (${new Date().toLocaleDateString()})` },
+                });
+                if (res?.data?.apiKey) {
+                    setApiKey(res.data.apiKey);
+                    if (res.data.ingestUrl) setIngestEndpointUrl(res.data.ingestUrl);
+                    await loadApiKeysAndLogs();
+                    toast.success('New Workspace API Key generated! Copy and store it securely now.');
+                }
+            } catch (err) {
+                toast.error(err?.message || 'Failed to generate workspace API key.');
+            }
+            return;
+        }
         const newKey = `sk_live_${activeCustomerId}_${Math.random().toString(36).substring(2, 10)}`;
         setApiKey(newKey);
         toast.success('Scoped API Key rotated successfully. Old key invalidated within 60s.');
+    };
+
+    const handleRevokeApiKey = async (keyId) => {
+        try {
+            const query = activeCustomerId && activeCustomerId !== 'All' && activeCustomerId !== 'platform'
+                ? `?customerId=${encodeURIComponent(activeCustomerId)}`
+                : '';
+            await apiRequest(`/external-integrations/api-keys/${keyId}${query}`, { method: 'DELETE' });
+            await loadApiKeysAndLogs();
+            toast.info('API key revoked.');
+        } catch (err) {
+            toast.error(err?.message || 'Failed to revoke key.');
+        }
+    };
+
+    const samplePayloads = {
+        'lead.created': {
+            externalEventId: 'evt_lead_1001',
+            eventType: 'lead.created',
+            data: { name: 'Rohan Sharma', phone: '+919876543210', email: 'rohan@example.com', label: 'Website Inquiry' },
+        },
+        'appointment.booked': {
+            externalEventId: 'evt_appt_2001',
+            eventType: 'appointment.booked',
+            data: {
+                name: 'Ananya Verma',
+                phone: '+919811112222',
+                externalAppointmentId: 'EXT-APPT-2001',
+                appointmentType: 'Consultation',
+                scheduledDate: new Date(Date.now() + 48 * 3600 * 1000).toISOString().slice(0, 10),
+                scheduledTime: '14:30',
+            },
+        },
+        'appointment.rescheduled': {
+            externalEventId: 'evt_appt_2002',
+            eventType: 'appointment.rescheduled',
+            data: {
+                name: 'Ananya Verma',
+                phone: '+919811112222',
+                externalAppointmentId: 'EXT-APPT-2001',
+                scheduledDate: new Date(Date.now() + 96 * 3600 * 1000).toISOString().slice(0, 10),
+                scheduledTime: '16:00',
+            },
+        },
+        'appointment.cancelled': {
+            externalEventId: 'evt_appt_2003',
+            eventType: 'appointment.cancelled',
+            data: {
+                name: 'Ananya Verma',
+                phone: '+919811112222',
+                externalAppointmentId: 'EXT-APPT-2001',
+            },
+        },
+        'payment.due': {
+            externalEventId: 'evt_pay_3001',
+            eventType: 'payment.due',
+            data: {
+                name: 'Ananya Verma',
+                phone: '+919811112222',
+                invoiceNumber: 'INV-2026-3001',
+                totalAmount: 1500,
+                currency: 'INR',
+                dueDate: new Date(Date.now() + 72 * 3600 * 1000).toISOString().slice(0, 10),
+            },
+        },
+        'payment.received': {
+            externalEventId: 'evt_pay_3002',
+            eventType: 'payment.received',
+            data: {
+                name: 'Ananya Verma',
+                phone: '+919811112222',
+                invoiceNumber: 'INV-2026-3001',
+                amount: 1500,
+                currency: 'INR',
+            },
+        },
+    };
+
+    const handleTestSampleInbound = async () => {
+        if (!apiKey || !apiKey.startsWith('wcrm_live_')) {
+            toast.warning('Click "Generate Key" first so we have an active wcrm_live_ key to test the endpoint.');
+            return;
+        }
+        setIsTestingInbound(true);
+        try {
+            const payload = {
+                ...samplePayloads[sampleEventTab],
+                externalEventId: `${samplePayloads[sampleEventTab].externalEventId}_${Date.now()}`,
+            };
+            const res = await fetch(ingestEndpointUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (!res.ok || data?.success === false) {
+                throw new Error(data?.error?.message || 'Inbound webhook test failed');
+            }
+            toast.success(`Inbound ${sampleEventTab} event ingested & logged!`);
+            await loadApiKeysAndLogs();
+        } catch (err) {
+            toast.error(err?.message || 'Inbound test failed');
+        } finally {
+            setIsTestingInbound(false);
+        }
     };
 
     const handleRunReconciliation = async () => {
@@ -530,15 +698,17 @@ const ExternalSoftwareIntegrations = () => {
                         </select>
                     )}
 
-                    <label className="w-full sm:w-auto inline-flex items-center gap-2.5 min-h-[42px] px-3.5 py-2 rounded-xl bg-[#1C1F26] border border-[#2D333B] text-xs text-slate-300 cursor-pointer">
-                        <input
-                            type="checkbox"
-                            checked={simulateSyncError}
-                            onChange={(e) => setSimulateSyncError(e.target.checked)}
-                            className="accent-rose-500 shrink-0 h-4 w-4"
-                        />
-                        <span>Simulate Sync Error</span>
-                    </label>
+                    {!isApiAuthEnabled() && (
+                        <label className="w-full sm:w-auto inline-flex items-center gap-2.5 min-h-[42px] px-3.5 py-2 rounded-xl bg-[#1C1F26] border border-[#2D333B] text-xs text-slate-300 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={simulateSyncError}
+                                onChange={(e) => setSimulateSyncError(e.target.checked)}
+                                className="accent-rose-500 shrink-0 h-4 w-4"
+                            />
+                            <span>Simulate Sync Error</span>
+                        </label>
+                    )}
                 </div>
             </div>
 
@@ -563,13 +733,13 @@ const ExternalSoftwareIntegrations = () => {
                     {/* Scoped API Key */}
                     <div className="bg-[#111318] p-3 sm:p-3.5 rounded-xl border border-[#2D333B] space-y-2 min-w-0">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Scoped Customer Key</span>
+                            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Workspace API Key</span>
                             <button
                                 type="button"
                                 onClick={handleRotateApiKey}
                                 className="text-[11px] font-bold text-[#0085F5] hover:underline shrink-0 py-0.5"
                             >
-                                Rotate Key
+                                {isApiAuthEnabled() ? 'Generate Key' : 'Rotate Key'}
                             </button>
                         </div>
                         <div className="flex items-center justify-between gap-2 bg-[#1C1F26] p-2 sm:p-2.5 rounded-lg border border-[#2D333B] min-w-0">
@@ -593,14 +763,23 @@ const ExternalSoftwareIntegrations = () => {
                     {/* Signed Webhooks */}
                     <div className="bg-[#111318] p-3 sm:p-3.5 rounded-xl border border-[#2D333B] space-y-2 min-w-0">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Inbound Webhooks</span>
-                            <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded shrink-0">HMAC SHA-256</span>
+                            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Inbound Endpoint</span>
+                            <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded shrink-0">POST JSON</span>
                         </div>
                         <div className="flex items-center justify-between gap-2 bg-[#1C1F26] p-2 sm:p-2.5 rounded-lg border border-[#2D333B] min-w-0">
-                            <code className="text-[11px] text-slate-300 font-mono break-all min-w-0 flex-1">/v1/webhooks/{activeCustomerId}</code>
-                            <span className="text-[10px] text-slate-400 shrink-0">Active</span>
+                            <code className="text-[11px] text-slate-300 font-mono break-all min-w-0 flex-1">{ingestEndpointUrl}</code>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    navigator.clipboard.writeText(ingestEndpointUrl);
+                                    toast.success('Endpoint URL copied');
+                                }}
+                                className="text-[10px] text-[#0085F5] font-bold shrink-0"
+                            >
+                                Copy
+                            </button>
                         </div>
-                        <p className="text-[10px] text-slate-400 leading-relaxed break-words">Events: <code className="text-indigo-300">created</code>, <code className="text-indigo-300">updated</code>, <code className="text-indigo-300">cancelled</code>, <code className="text-indigo-300">paid</code></p>
+                        <p className="text-[10px] text-slate-400 leading-relaxed break-words">Header: <code className="text-indigo-300">x-api-key</code> • Duplicate <code className="text-indigo-300">externalEventId</code> auto-ignored</p>
                     </div>
 
                     {/* Reconciliation & Backfill */}
@@ -647,6 +826,71 @@ const ExternalSoftwareIntegrations = () => {
                             Delivery status &amp; customer replies (<strong className="text-emerald-400">Confirm</strong> / <strong className="text-amber-400">Reschedule</strong>) automatically posted back.
                         </div>
                         <p className="text-[10px] text-emerald-400 font-semibold">Two-way sync active</p>
+                    </div>
+                </div>
+
+                {/* Sample API Payload Documentation & Workspace Keys List */}
+                <div className="bg-[#111318] border border-[#2D333B] rounded-xl p-3.5 sm:p-4 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                            <h3 className="text-xs font-bold uppercase tracking-wider text-white">Client Software API Payload Docs &amp; Live Tester</h3>
+                            <p className="text-[11px] text-slate-400 mt-0.5">Share the endpoint URL + API Key with the client to push Customer, Appointment, and Payment events.</p>
+                        </div>
+                        {isApiAuthEnabled() && (
+                            <button
+                                type="button"
+                                disabled={isTestingInbound}
+                                onClick={handleTestSampleInbound}
+                                className="px-3.5 py-2 rounded-xl bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-bold text-white transition disabled:opacity-50 shrink-0"
+                            >
+                                {isTestingInbound ? 'Sending...' : `Test ${sampleEventTab}`}
+                            </button>
+                        )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                        {Object.keys(samplePayloads).map((evtKey) => (
+                            <button
+                                key={evtKey}
+                                type="button"
+                                onClick={() => setSampleEventTab(evtKey)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                                    sampleEventTab === evtKey
+                                        ? 'bg-[#0085F5] text-white'
+                                        : 'bg-[#1C1F26] text-slate-300 border border-[#2D333B] hover:text-white'
+                                }`}
+                            >
+                                {evtKey}
+                            </button>
+                        ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                        <pre className="p-3 rounded-xl bg-[#16181D] border border-[#2D333B] text-[11px] text-emerald-300 font-mono overflow-x-auto">
+{JSON.stringify(samplePayloads[sampleEventTab], null, 2)}
+                        </pre>
+                        <div className="space-y-2">
+                            <pre className="p-3 rounded-xl bg-[#16181D] border border-[#2D333B] text-[11px] text-sky-300 font-mono overflow-x-auto">
+{`curl -X POST "${ingestEndpointUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "x-api-key: ${apiKey}" \\\n  -d '${JSON.stringify(samplePayloads[sampleEventTab])}'`}
+                            </pre>
+                            {isApiAuthEnabled() && workspaceKeys.length > 0 && (
+                                <div className="p-2.5 rounded-xl bg-[#16181D] border border-[#2D333B] space-y-1.5">
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Issued Workspace Keys</p>
+                                    {workspaceKeys.slice(0, 4).map((k) => (
+                                        <div key={k.id} className="flex items-center justify-between text-[11px] gap-2">
+                                            <span className="font-mono text-slate-200 truncate">{k.keyPrefix}••• ({k.name})</span>
+                                            {k.revokedAt ? (
+                                                <span className="text-rose-400 text-[10px] font-bold">Revoked</span>
+                                            ) : (
+                                                <button type="button" onClick={() => handleRevokeApiKey(k.id)} className="text-rose-400 hover:underline text-[10px] font-bold">
+                                                    Revoke
+                                                </button>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
                     </div>
                 </div>
             </div>

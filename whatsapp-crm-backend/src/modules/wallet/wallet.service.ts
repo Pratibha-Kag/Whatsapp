@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { Prisma, PrismaClient } from '@prisma/client';
+import type { PricingCategory, Prisma, PrismaClient } from '@prisma/client';
 import {
   BadRequestError,
   ForbiddenError,
@@ -11,6 +11,7 @@ import { getPrismaClient } from '../../config/database';
 import { getEnv, type AppEnv } from '../../config/env';
 import type {
   ListWalletTxQuery,
+  RazorpayVerifyDto,
   RechargeIntentDto,
   UpdateWalletAutomationDto,
   WalletWebhookDto,
@@ -22,10 +23,33 @@ export interface WalletActorContext {
   userAgent?: string;
 }
 
+export interface DeductForMessageInput {
+  customerId: string;
+  category: PricingCategory;
+  quantity?: number;
+  campaignId?: string | null;
+  note?: string;
+}
+
+export type DeductForMessageResult =
+  | {
+      ok: true;
+      deducted: number;
+      unitPrice: number;
+      balanceAfter: number;
+    }
+  | {
+      ok: false;
+      reason: 'INSUFFICIENT_BALANCE' | 'SPEND_CAP_EXCEEDED' | 'WORKSPACE_NOT_FOUND';
+      required: number;
+      availableBalance: number;
+    };
+
 export class WalletService {
   constructor(
     private readonly getPrisma: () => PrismaClient = getPrismaClient,
-    private readonly env: AppEnv = getEnv()
+    private readonly env: AppEnv = getEnv(),
+    private readonly fetchImpl: typeof fetch = fetch
   ) {}
 
   async getWalletSummary(customerId: string) {
@@ -71,6 +95,7 @@ export class WalletService {
       autoRechargeAmount: Number(customer.autoRechargeAmount),
       monthlySpendCap: Number(customer.monthlySpendCap),
       autoPauseOnZero: customer.autoPauseOnZero,
+      razorpayConfigured: Boolean(this.env.RAZORPAY_KEY_ID && this.env.RAZORPAY_KEY_SECRET),
       pricing: pricing.map((p) => ({
         category: p.category,
         unitPrice: Number(p.unitPrice),
@@ -174,7 +199,7 @@ export class WalletService {
     const prisma = this.getPrisma();
     const customer = await prisma.customer.findFirst({
       where: { id: customerId, deletedAt: null },
-      select: { id: true, status: true },
+      select: { id: true, status: true, companyName: true },
     });
     if (!customer) {
       throw new NotFoundError('Customer workspace not found');
@@ -183,18 +208,113 @@ export class WalletService {
       throw new ForbiddenError('Workspace is not active for wallet recharge');
     }
 
+    const useRazorpay =
+      dto.paymentMethod.toLowerCase() === 'razorpay' &&
+      Boolean(this.env.RAZORPAY_KEY_ID && this.env.RAZORPAY_KEY_SECRET);
+
+    if (useRazorpay && this.env.RAZORPAY_KEY_ID && this.env.RAZORPAY_KEY_SECRET) {
+      const auth = Buffer.from(
+        `${this.env.RAZORPAY_KEY_ID}:${this.env.RAZORPAY_KEY_SECRET}`
+      ).toString('base64');
+      const amountSubunits = Math.round(dto.amount * 100);
+      const receipt = `rcg_${customerId.slice(0, 8)}_${Date.now()}`;
+
+      const res = await this.fetchImpl('https://api.razorpay.com/v1/orders', {
+        method: 'POST',
+        signal: AbortSignal.timeout(15000),
+        headers: {
+          Authorization: `Basic ${auth}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          amount: amountSubunits,
+          currency: dto.currency.toUpperCase(),
+          receipt,
+          notes: { customerId, companyName: customer.companyName },
+        }),
+      });
+
+      const orderPayload = (await res.json().catch(() => ({}))) as {
+        id?: string;
+        amount?: number;
+        currency?: string;
+        error?: { description?: string };
+      };
+
+      if (!res.ok || !orderPayload.id) {
+        throw new BadRequestError(
+          orderPayload?.error?.description || 'Failed to create Razorpay order'
+        );
+      }
+
+      return {
+        gateway: 'razorpay',
+        keyId: this.env.RAZORPAY_KEY_ID,
+        orderId: orderPayload.id,
+        gatewayReference: orderPayload.id,
+        customerId,
+        amount: Number(dto.amount.toFixed(4)),
+        amountSubunits: orderPayload.amount ?? amountSubunits,
+        currency: orderPayload.currency || dto.currency.toUpperCase(),
+        paymentMethod: 'Razorpay',
+        status: 'Pending',
+        razorpayConfigured: true,
+      };
+    }
+
     return {
+      gateway: 'simulated',
       gatewayReference: `rcg_${crypto.randomUUID()}`,
       customerId,
       amount: Number(dto.amount.toFixed(4)),
-      currency: 'USD',
+      currency: dto.currency.toUpperCase(),
       paymentMethod: dto.paymentMethod,
       status: 'Pending',
+      razorpayConfigured: Boolean(this.env.RAZORPAY_KEY_ID && this.env.RAZORPAY_KEY_SECRET),
     };
   }
 
-  verifyWebhookSignature(rawPayload: string, signatureHeader: string | undefined): void {
-    const secret = this.env.WALLET_WEBHOOK_SECRET;
+  async verifyRazorpayPayment(customerId: string, dto: RazorpayVerifyDto) {
+    const secret = this.env.RAZORPAY_KEY_SECRET;
+    if (!secret) {
+      throw new ForbiddenError('RAZORPAY_KEY_SECRET is not configured');
+    }
+
+    const expectedSig = crypto
+      .createHmac('sha256', secret)
+      .update(`${dto.razorpayOrderId}|${dto.razorpayPaymentId}`)
+      .digest('hex');
+
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    const providedBuf = Buffer.from(dto.razorpaySignature.trim(), 'utf8');
+
+    if (
+      expectedBuf.length !== providedBuf.length ||
+      !crypto.timingSafeEqual(expectedBuf, providedBuf)
+    ) {
+      throw new UnauthorizedError('Invalid Razorpay payment signature');
+    }
+
+    return this.processWebhook({
+      customerId,
+      gatewayReference: dto.razorpayPaymentId,
+      amount: dto.amount,
+      paymentMethod: 'Razorpay',
+      status: 'Success',
+      note: `Razorpay order ${dto.razorpayOrderId}`,
+    });
+  }
+
+  verifyWebhookSignature(
+    rawPayload: string,
+    signatureHeader: string | undefined,
+    provider: 'generic' | 'razorpay' = 'generic'
+  ): void {
+    const secret =
+      provider === 'razorpay'
+        ? this.env.RAZORPAY_WEBHOOK_SECRET || this.env.WALLET_WEBHOOK_SECRET
+        : this.env.WALLET_WEBHOOK_SECRET || this.env.RAZORPAY_WEBHOOK_SECRET;
+
     if (!secret) {
       if (this.env.NODE_ENV === 'production') {
         throw new ForbiddenError('WALLET_WEBHOOK_SECRET is not configured');
@@ -319,5 +439,172 @@ export class WalletService {
         balanceAfter: Number(createdTx.balanceAfter),
       },
     };
+  }
+
+  async deductForMessage(input: DeductForMessageInput): Promise<DeductForMessageResult> {
+    const prisma = this.getPrisma();
+    const quantity = Math.max(1, input.quantity ?? 1);
+
+    const pricingRow =
+      (await prisma.messagePricing.findUnique({ where: { category: input.category } })) ??
+      (await prisma.messagePricing.findUnique({ where: { category: 'Service' } }));
+
+    const unitPrice = pricingRow ? Number(pricingRow.unitPrice) : 0;
+    const totalCost = Number((unitPrice * quantity).toFixed(4));
+
+    if (totalCost <= 0) {
+      const cust = await prisma.customer.findFirst({
+        where: { id: input.customerId, deletedAt: null },
+        select: { walletBalance: true },
+      });
+      if (!cust) {
+        return {
+          ok: false,
+          reason: 'WORKSPACE_NOT_FOUND',
+          required: 0,
+          availableBalance: 0,
+        };
+      }
+      return {
+        ok: true,
+        deducted: 0,
+        unitPrice: 0,
+        balanceAfter: Number(cust.walletBalance),
+      };
+    }
+
+    return prisma.$transaction(async (tx) => {
+      let lockedCustomer:
+        | {
+            id: string;
+            walletBalance: Prisma.Decimal | string | number;
+            reservedBalance: Prisma.Decimal | string | number;
+            monthlySpend?: Prisma.Decimal | string | number;
+            monthlySpendCap?: Prisma.Decimal | string | number;
+            autoPauseOnZero?: boolean;
+          }
+        | undefined;
+
+      if (typeof tx.$queryRaw === 'function') {
+        const rows = await tx.$queryRaw<
+          Array<{
+            id: string;
+            walletBalance: string;
+            reservedBalance: string;
+            monthlySpend: string;
+            monthlySpendCap: string;
+            autoPauseOnZero: boolean;
+          }>
+        >`
+          SELECT "id", "walletBalance", "reservedBalance", "monthlySpend", "monthlySpendCap", "autoPauseOnZero"
+          FROM "Customer"
+          WHERE "id" = ${input.customerId}::uuid AND "deletedAt" IS NULL
+          FOR UPDATE
+        `;
+        lockedCustomer = rows[0];
+      } else {
+        const found = await tx.customer.findFirst({
+          where: { id: input.customerId, deletedAt: null },
+        });
+        lockedCustomer = found ?? undefined;
+      }
+
+      if (!lockedCustomer) {
+        return {
+          ok: false,
+          reason: 'WORKSPACE_NOT_FOUND',
+          required: totalCost,
+          availableBalance: 0,
+        };
+      }
+
+      const walletBalance = Number(lockedCustomer.walletBalance);
+      const reservedBalance = Number(lockedCustomer.reservedBalance ?? 0);
+      const availableBalance = Number((walletBalance - reservedBalance).toFixed(4));
+      const monthlySpend = Number(lockedCustomer.monthlySpend ?? 0);
+      const monthlySpendCap = Number(lockedCustomer.monthlySpendCap ?? 0);
+      const autoPauseOnZero = lockedCustomer.autoPauseOnZero ?? true;
+
+      if (autoPauseOnZero && availableBalance < totalCost) {
+        await tx.walletTransaction.create({
+          data: {
+            customerId: input.customerId,
+            campaignId: input.campaignId ?? null,
+            type: 'Deduction',
+            category: input.category,
+            quantity,
+            unitPrice: unitPrice.toFixed(4),
+            amount: totalCost.toFixed(4),
+            balanceAfter: walletBalance.toFixed(4),
+            status: 'Failed',
+            note: input.note
+              ? `${input.note} (Insufficient balance)`
+              : `Insufficient wallet balance for ${input.category}`,
+          },
+        });
+        return {
+          ok: false,
+          reason: 'INSUFFICIENT_BALANCE',
+          required: totalCost,
+          availableBalance,
+        };
+      }
+
+      if (monthlySpendCap > 0 && monthlySpend + totalCost > monthlySpendCap) {
+        await tx.walletTransaction.create({
+          data: {
+            customerId: input.customerId,
+            campaignId: input.campaignId ?? null,
+            type: 'Deduction',
+            category: input.category,
+            quantity,
+            unitPrice: unitPrice.toFixed(4),
+            amount: totalCost.toFixed(4),
+            balanceAfter: walletBalance.toFixed(4),
+            status: 'Failed',
+            note: 'Monthly spend cap exceeded',
+          },
+        });
+        return {
+          ok: false,
+          reason: 'SPEND_CAP_EXCEEDED',
+          required: totalCost,
+          availableBalance,
+        };
+      }
+
+      const nextBalance = Number((walletBalance - totalCost).toFixed(4));
+      const nextMonthlySpend = Number((monthlySpend + totalCost).toFixed(4));
+
+      await tx.customer.update({
+        where: { id: input.customerId },
+        data: {
+          walletBalance: nextBalance.toFixed(4),
+          monthlySpend: nextMonthlySpend.toFixed(4),
+        },
+      });
+
+      await tx.walletTransaction.create({
+        data: {
+          customerId: input.customerId,
+          campaignId: input.campaignId ?? null,
+          type: 'Deduction',
+          category: input.category,
+          quantity,
+          unitPrice: unitPrice.toFixed(4),
+          amount: totalCost.toFixed(4),
+          balanceAfter: nextBalance.toFixed(4),
+          status: 'Success',
+          note: input.note ?? `${input.category} WhatsApp message deduction`,
+        },
+      });
+
+      return {
+        ok: true,
+        deducted: totalCost,
+        unitPrice,
+        balanceAfter: nextBalance,
+      };
+    });
   }
 }

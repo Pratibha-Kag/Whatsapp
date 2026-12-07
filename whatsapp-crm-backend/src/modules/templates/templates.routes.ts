@@ -16,7 +16,7 @@ export interface CreateTemplatesRouterOptions {
 
 export function createTemplatesRouter(options: CreateTemplatesRouterOptions = {}): Router {
   const env = options.env ?? getEnv();
-  const templatesService = options.templatesService ?? new TemplatesService(getPrismaClient);
+  const templatesService = options.templatesService ?? new TemplatesService(getPrismaClient, env);
   const controller = new TemplatesController(templatesService);
   const authenticate = createAuthenticateJwt(env);
 
@@ -29,6 +29,7 @@ export function createTemplatesRouter(options: CreateTemplatesRouterOptions = {}
 
   router.get('/', asyncHandler(controller.list));
   router.post('/', asyncHandler(controller.create));
+  router.post('/sync', asyncHandler(controller.syncFromMeta));
   router.patch('/:id', asyncHandler(controller.update));
   router.post('/:id/submit', asyncHandler(controller.submit));
   router.delete('/:id', asyncHandler(controller.remove));

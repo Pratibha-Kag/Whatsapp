@@ -4,6 +4,7 @@ import { BadRequestError, NotFoundError } from '../../common/errors/AppError';
 import { buildPaginationMeta } from '../../common/utils/pagination';
 import { getPrismaClient } from '../../config/database';
 import { enqueueCampaignJob } from '../../queues';
+import type { WhatsAppDispatchService } from '../whatsapp/whatsappDispatch.service';
 import type {
   CreateCampaignDto,
   ImportAudienceCsvDto,
@@ -18,7 +19,10 @@ export interface CampaignActorContext {
 }
 
 export class CampaignsService {
-  constructor(private readonly getPrisma: () => PrismaClient = getPrismaClient) {}
+  constructor(
+    private readonly getPrisma: () => PrismaClient = getPrismaClient,
+    private readonly whatsappDispatch?: WhatsAppDispatchService
+  ) {}
 
   private resolveCustomerId(dtoCustomerId: string | undefined, actor: CampaignActorContext): string {
     const customerId =
@@ -313,5 +317,151 @@ export class CampaignsService {
     }
 
     throw new NotFoundError('Audience record not found');
+  }
+
+  async processCampaignDispatch(campaignId: string): Promise<void> {
+    const prisma = this.getPrisma();
+    const campaign = await prisma.campaign.findFirst({
+      where: { id: campaignId, deletedAt: null },
+      include: { template: true },
+    });
+
+    if (!campaign || campaign.status !== 'Running') return;
+    if (!this.whatsappDispatch) return;
+
+    const pendingRecipients = await prisma.campaignRecipient.findMany({
+      where: { campaignId: campaign.id, status: 'Pending' },
+      orderBy: { name: 'asc' },
+    });
+
+    let sentCount = 0;
+    let failedCount = 0;
+
+    for (const recipient of pendingRecipients) {
+      const latest = await prisma.campaign.findUnique({
+        where: { id: campaign.id },
+        select: { status: true },
+      });
+      if (!latest || latest.status !== 'Running') {
+        break;
+      }
+
+      const bodyText = campaign.template
+        ? campaign.template.body.replace(/\{\{1\}\}/g, recipient.name || 'Customer')
+        : campaign.description || campaign.name;
+
+      const templateComponents = campaign.template
+        ? [
+            {
+              type: 'body',
+              parameters: [{ type: 'text', text: recipient.name || 'Customer' }],
+            },
+          ]
+        : undefined;
+
+      const dispatchRes = await this.whatsappDispatch.sendDirectMessage({
+        customerId: campaign.customerId,
+        phone: recipient.phone,
+        contactName: recipient.name,
+        type: campaign.template ? 'template' : 'text',
+        body: bodyText,
+        templateName: campaign.template?.name,
+        templateLanguage: campaign.template?.language,
+        templateComponents,
+        pricingCategory: campaign.template?.category ?? 'Marketing',
+        campaignId: campaign.id,
+        note: `Campaign: ${campaign.name}`,
+      });
+
+      if (dispatchRes.ok) {
+        sentCount += 1;
+        await prisma.campaignRecipient.update({
+          where: { id: recipient.id },
+          data: {
+            status: 'Sent',
+            externalMessageId: dispatchRes.externalMessageId ?? null,
+            sentAt: new Date(),
+            errorReason: null,
+          },
+        });
+      } else {
+        failedCount += 1;
+        await prisma.campaignRecipient.update({
+          where: { id: recipient.id },
+          data: {
+            status: 'Failed',
+            errorReason: (dispatchRes.errorReason || 'Dispatch failed').slice(0, 255),
+          },
+        });
+      }
+    }
+
+    const [totalSent, totalDelivered, totalRead, totalFailed, remainingPending] =
+      await Promise.all([
+        prisma.campaignRecipient.count({
+          where: { campaignId: campaign.id, status: { in: ['Sent', 'Delivered', 'Read'] } },
+        }),
+        prisma.campaignRecipient.count({
+          where: { campaignId: campaign.id, status: { in: ['Delivered', 'Read'] } },
+        }),
+        prisma.campaignRecipient.count({
+          where: { campaignId: campaign.id, status: 'Read' },
+        }),
+        prisma.campaignRecipient.count({
+          where: { campaignId: campaign.id, status: 'Failed' },
+        }),
+        prisma.campaignRecipient.count({
+          where: { campaignId: campaign.id, status: 'Pending' },
+        }),
+      ]);
+
+    const currentCampaign = await prisma.campaign.findUnique({
+      where: { id: campaign.id },
+      select: { status: true },
+    });
+
+    const nextStatus =
+      currentCampaign?.status === 'Running' && remainingPending === 0
+        ? 'Completed'
+        : currentCampaign?.status;
+
+    await prisma.campaign.update({
+      where: { id: campaign.id },
+      data: {
+        ...(nextStatus ? { status: nextStatus } : {}),
+        stats: {
+          sent: totalSent || sentCount,
+          delivered: totalDelivered,
+          read: totalRead,
+          failed: totalFailed || failedCount,
+        },
+      },
+    });
+  }
+
+  async runDueScheduledCampaigns(): Promise<number> {
+    const prisma = this.getPrisma();
+    const dueCampaigns = await prisma.campaign.findMany({
+      where: {
+        status: 'Scheduled',
+        deletedAt: null,
+        scheduledFor: { lte: new Date() },
+      },
+      select: { id: true, customerId: true },
+      take: 20,
+    });
+
+    let triggered = 0;
+    for (const camp of dueCampaigns) {
+      await prisma.campaign.update({
+        where: { id: camp.id },
+        data: { status: 'Running' },
+      });
+      await enqueueCampaignJob({ customerId: camp.customerId, campaignId: camp.id }).catch(
+        () => {}
+      );
+      triggered += 1;
+    }
+    return triggered;
   }
 }

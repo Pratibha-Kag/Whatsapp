@@ -19,7 +19,7 @@ import {
 import { FaFacebook, FaGoogle } from 'react-icons/fa';
 import { Link } from 'react-router-dom';
 import useAppStore, { getRolePath, normalizeRoleKey } from '../../store/useStore';
-import { isApiAuthEnabled } from '../../services/api';
+import { apiRequest, isApiAuthEnabled } from '../../services/api';
 import { toast } from '../ui/Toast';
 import DuplicateReviewModal from './DuplicateReviewModal';
 
@@ -168,8 +168,22 @@ const LeadSourceHub = ({
 
     const handleTestConnection = async () => {
         if (!activeSource) return;
+        if (isApiAuthEnabled() && activeSource.id === 'google_sheets') {
+            setTestingId(activeSource.id);
+            try {
+                const query = targetCustomerId ? `?customerId=${encodeURIComponent(targetCustomerId)}` : '';
+                const res = await apiRequest(`/lead-sources/google-sheets/sync${query}`, { method: 'POST' });
+                await fetchLeadSources(targetCustomerId);
+                toast.success(`Google Sheets synced: ${res?.data?.importedLeads ?? 0} new lead(s) imported.`);
+            } catch (err) {
+                toast.error(err?.message || 'Google Sheets sync failed');
+            } finally {
+                setTestingId(null);
+            }
+            return;
+        }
         if (isApiAuthEnabled()) {
-            toast.info('Live external webhook test is scheduled for Phase 2. Save your configuration to persist credentials.');
+            toast.info('Save your configuration to persist webhook & field mapping credentials.');
             return;
         }
         setTestingId(activeSource.id);
@@ -306,7 +320,11 @@ const LeadSourceHub = ({
                         ) : (
                             <RefreshCw size={15} className="shrink-0" />
                         )}
-                        <span>Test Active Connection</span>
+                        <span>
+                            {isApiAuthEnabled() && activeSource?.id === 'google_sheets'
+                                ? 'Sync Google Sheets Now'
+                                : 'Test Active Connection'}
+                        </span>
                     </button>
                 </div>
             </div>

@@ -1,8 +1,11 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient, TemplateStatus } from '@prisma/client';
 import { ACTIVE_ROLES, type ActiveRole } from '../../common/constants/roles';
 import { BadRequestError, ConflictError, NotFoundError } from '../../common/errors/AppError';
+import { MetaGraphClient } from '../../common/services/metaGraphClient';
+import { decryptSecret } from '../../common/utils/crypto';
 import { buildPaginationMeta } from '../../common/utils/pagination';
 import { getPrismaClient } from '../../config/database';
+import { getEnv, type AppEnv } from '../../config/env';
 import type {
   CreateTemplateDto,
   ListTemplatesQuery,
@@ -15,8 +18,23 @@ export interface TemplateActorContext {
   tenantCustomerId: string | null;
 }
 
+function mapMetaTemplateStatus(metaStatus: string | undefined): TemplateStatus {
+  const s = (metaStatus || '').toUpperCase();
+  if (s === 'APPROVED') return 'Approved';
+  if (s === 'REJECTED' || s === 'DISABLED') return 'Rejected';
+  return 'Pending';
+}
+
 export class TemplatesService {
-  constructor(private readonly getPrisma: () => PrismaClient = getPrismaClient) {}
+  private readonly metaClient: MetaGraphClient;
+
+  constructor(
+    private readonly getPrisma: () => PrismaClient = getPrismaClient,
+    private readonly env: AppEnv = getEnv(),
+    metaClient?: MetaGraphClient
+  ) {
+    this.metaClient = metaClient ?? new MetaGraphClient(this.env);
+  }
 
   private resolveCustomerId(dtoCustomerId: string | undefined, actor: TemplateActorContext): string {
     const customerId =
@@ -137,13 +155,113 @@ export class TemplatesService {
       throw new BadRequestError('Template is already approved');
     }
 
+    let metaTemplateId = tpl.metaTemplateId;
+    let nextStatus: TemplateStatus = 'Pending';
+
+    if (typeof (prisma as unknown as { channelAccount?: unknown }).channelAccount === 'object') {
+      const channel = await prisma.channelAccount.findFirst({
+        where: { customerId: tpl.customerId, channelType: 'WhatsApp', status: 'connected' },
+      });
+
+      if (channel?.wabaId) {
+        let accessToken = this.env.META_SYSTEM_USER_TOKEN || null;
+        if (channel.accessTokenEncrypted) {
+          try {
+            accessToken = decryptSecret(channel.accessTokenEncrypted, this.env);
+          } catch {
+            // Keep env fallback if decryption fails
+          }
+        }
+
+        if (accessToken) {
+          const components: unknown[] = [];
+          if (tpl.header && typeof tpl.header === 'object') {
+            components.push({ type: 'HEADER', ...(tpl.header as Record<string, unknown>) });
+          }
+          components.push({ type: 'BODY', text: tpl.body });
+          if (tpl.footer) {
+            components.push({ type: 'FOOTER', text: tpl.footer });
+          }
+          if (Array.isArray(tpl.buttons) && tpl.buttons.length > 0) {
+            components.push({ type: 'BUTTONS', buttons: tpl.buttons });
+          }
+
+          const metaRes = await this.metaClient.submitWhatsAppTemplate({
+            wabaId: channel.wabaId,
+            accessToken,
+            name: tpl.name,
+            category: tpl.category.toUpperCase() as 'MARKETING' | 'UTILITY' | 'AUTHENTICATION',
+            language: tpl.language,
+            components,
+          });
+          metaTemplateId = metaRes.externalTemplateId;
+          nextStatus = mapMetaTemplateStatus(metaRes.status);
+        }
+      }
+    }
+
     return prisma.whatsAppTemplate.update({
       where: { id },
       data: {
-        status: 'Pending',
+        status: nextStatus,
+        metaTemplateId,
         rejectionReason: null,
       },
     });
+  }
+
+  async syncFromMeta(actor: TemplateActorContext) {
+    const prisma = this.getPrisma();
+    const customerId = this.resolveCustomerId(undefined, actor);
+
+    const channel = await prisma.channelAccount.findFirst({
+      where: { customerId, channelType: 'WhatsApp', status: 'connected' },
+    });
+
+    if (!channel?.wabaId) {
+      throw new BadRequestError('WhatsApp Business WABA ID is not connected for this workspace');
+    }
+
+    let accessToken = this.env.META_SYSTEM_USER_TOKEN || null;
+    if (channel.accessTokenEncrypted) {
+      try {
+        accessToken = decryptSecret(channel.accessTokenEncrypted, this.env);
+      } catch {
+        accessToken = this.env.META_SYSTEM_USER_TOKEN || null;
+      }
+    }
+
+    if (!accessToken) {
+      throw new BadRequestError('WhatsApp Cloud API access token is missing');
+    }
+
+    const remoteTemplates = await this.metaClient.listWhatsAppTemplates({
+      wabaId: channel.wabaId,
+      accessToken,
+    });
+
+    let updatedCount = 0;
+    for (const remote of remoteTemplates) {
+      const status = mapMetaTemplateStatus(remote.status);
+      const res = await prisma.whatsAppTemplate.updateMany({
+        where: {
+          customerId,
+          name: remote.name,
+          language: remote.language,
+          deletedAt: null,
+        },
+        data: {
+          status,
+          metaTemplateId: remote.id,
+        },
+      });
+      updatedCount += res.count;
+    }
+
+    return {
+      syncedFromMeta: remoteTemplates.length,
+      updatedTemplates: updatedCount,
+    };
   }
 
   async softDelete(id: string, actor: TemplateActorContext) {

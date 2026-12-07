@@ -28,6 +28,7 @@ export function createAutomationsRouter(options: CreateAutomationsRouterOptions 
   );
 
   router.get('/', asyncHandler(controller.list));
+  router.get('/executions', asyncHandler(controller.listExecutions));
   router.post('/', asyncHandler(controller.create));
   router.patch('/:id', asyncHandler(controller.update));
   router.delete('/:id', asyncHandler(controller.remove));

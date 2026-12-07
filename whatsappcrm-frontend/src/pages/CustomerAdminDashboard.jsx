@@ -11,6 +11,8 @@ import {
     UserCheck,
     ShieldCheck,
     BarChart3,
+    Megaphone,
+    Zap,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
@@ -23,7 +25,7 @@ import {
     CartesianGrid,
 } from 'recharts';
 import useAppStore from '../store/useStore';
-import { isApiAuthEnabled } from '../services/api';
+import { apiRequest, isApiAuthEnabled } from '../services/api';
 import {
     formatCurrency,
     getCustomerWalletSummary,
@@ -33,10 +35,14 @@ import {
 const CustomerAdminDashboard = () => {
     const { customers, selectedAccount, walletTransactions, messagePricing, fetchCustomers } = useAppStore();
     const [chartMode, setChartMode] = useState('conversions'); // 'conversions' | 'messages'
+    const [overviewStats, setOverviewStats] = useState(null);
 
     useEffect(() => {
         if (isApiAuthEnabled()) {
             fetchCustomers().catch(() => {});
+            apiRequest('/reports/overview')
+                .then((res) => setOverviewStats(res?.data || null))
+                .catch(() => {});
         }
     }, [fetchCustomers]);
 
@@ -114,6 +120,24 @@ const CustomerAdminDashboard = () => {
             iconBg: balanceHealth.key === 'Healthy' ? 'bg-sky-500/10' : 'bg-rose-500/10',
             iconColor: balanceHealth.key === 'Healthy' ? 'text-[#0085F5]' : 'text-rose-600',
             borderColor: balanceHealth.key === 'Healthy' ? 'border-[#0085F5]/25' : 'border-rose-500/25',
+        },
+        {
+            title: 'Campaigns',
+            value: (overviewStats?.campaigns?.totalCampaigns ?? 0).toLocaleString(),
+            subtitle: `${overviewStats?.campaigns?.delivered ?? 0} delivered • ${overviewStats?.campaigns?.runningCampaigns ?? 0} running`,
+            icon: Megaphone,
+            iconBg: 'bg-indigo-500/10',
+            iconColor: 'text-indigo-600',
+            borderColor: 'border-indigo-500/20',
+        },
+        {
+            title: 'Automations',
+            value: (overviewStats?.automations?.activeRules ?? 0).toLocaleString(),
+            subtitle: `${overviewStats?.automations?.succeeded ?? 0} executed • ${overviewStats?.automations?.totalRules ?? 0} total rules`,
+            icon: Zap,
+            iconBg: 'bg-amber-500/10',
+            iconColor: 'text-amber-600',
+            borderColor: 'border-amber-500/20',
         },
     ];
 

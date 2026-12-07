@@ -2,10 +2,14 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, QrCode, Phone, CheckCircle2, Loader2, Sparkles, AlertCircle, ShieldCheck } from 'lucide-react';
 import useWhatsAppStore from '../../store/useWhatsAppStore';
+import useAppStore from '../../store/useStore';
+import { resolveScopedCustomerId } from '../../lib/crmUtils';
 import { isApiAuthEnabled } from '../../services/api';
 import { toast } from '../ui/Toast';
 
 const WhatsAppConnectModal = () => {
+    const { role, user, selectedAccount } = useAppStore();
+    const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, 'All', user);
     const { isConnectModalOpen, setIsConnectModalOpen, connectAccount, setAccountStatus } = useWhatsAppStore();
     const apiMode = isApiAuthEnabled();
     const [connectMethod, setConnectMethod] = useState(apiMode ? 'phone' : 'qr'); // 'qr' | 'phone'
@@ -38,7 +42,7 @@ const WhatsAppConnectModal = () => {
                     wabaId: wabaId.trim(),
                     phoneNumberId: phoneNumberId.trim(),
                     accessToken: accessToken.trim(),
-                });
+                }, scopedTenantId !== 'All' && scopedTenantId !== '__unassigned__' ? scopedTenantId : undefined);
                 setStep('connected');
                 toast.success('WhatsApp Business Account connected successfully!');
                 setStep('idle');

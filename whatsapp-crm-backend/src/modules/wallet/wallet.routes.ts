@@ -36,6 +36,7 @@ export function createWalletRouter(options: CreateWalletRouterOptions = {}): Rou
   router.get('/transactions', asyncHandler(controller.listTransactions));
   router.put('/automation-settings', asyncHandler(controller.updateAutomationSettings));
   router.post('/recharge-intent', asyncHandler(controller.createRechargeIntent));
+  router.post('/razorpay-verify', asyncHandler(controller.verifyRazorpay));
 
   return router;
 }

@@ -3,16 +3,24 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AlertTriangle, X, PowerOff, ShieldAlert } from 'lucide-react';
 import useWhatsAppStore from '../../store/useWhatsAppStore';
+import useAppStore from '../../store/useStore';
+import { resolveScopedCustomerId } from '../../lib/crmUtils';
 import { toast } from '../ui/Toast';
 
 const WhatsAppDisconnectModal = () => {
+    const { role, user, selectedAccount } = useAppStore();
+    const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, 'All', user);
     const { isDisconnectModalOpen, setIsDisconnectModalOpen, disconnectAccount, account } = useWhatsAppStore();
 
     if (!isDisconnectModalOpen) return null;
 
-    const handleConfirm = () => {
-        disconnectAccount();
-        toast.info('WhatsApp Account disconnected successfully.');
+    const handleConfirm = async () => {
+        try {
+            await disconnectAccount(scopedTenantId !== 'All' && scopedTenantId !== '__unassigned__' ? scopedTenantId : undefined);
+            toast.info('WhatsApp Account disconnected successfully.');
+        } catch (err) {
+            toast.error(err?.message || 'Failed to disconnect WhatsApp account.');
+        }
     };
 
     return createPortal(

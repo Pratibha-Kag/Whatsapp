@@ -7,6 +7,7 @@ import {
     HelpCircle, Check, RotateCcw
 } from 'lucide-react';
 import useWhatsAppTemplateStore from '../store/useWhatsAppTemplateStore';
+import { apiRequest, isApiAuthEnabled } from '../services/api';
 import WhatsAppTemplatePreviewModal from '../components/whatsapp/templates/WhatsAppTemplatePreviewModal';
 import WhatsAppTemplateEditorModal from '../components/whatsapp/templates/WhatsAppTemplateEditorModal';
 import WhatsAppTemplateDeleteModal from '../components/whatsapp/templates/WhatsAppTemplateDeleteModal';
@@ -35,7 +36,21 @@ const TemplatesLibrary = () => {
 
     const [languageFilter, setLanguageFilter] = useState('All');
     const [currentPage, setCurrentPage] = useState(1);
+    const [isSyncingMeta, setIsSyncingMeta] = useState(false);
     const pageSize = 8;
+
+    const handleSyncFromMeta = async () => {
+        setIsSyncingMeta(true);
+        try {
+            const res = await apiRequest('/templates/sync', { method: 'POST' });
+            await fetchTemplates();
+            toast.success(`Synced ${res?.data?.syncedFromMeta ?? 0} templates from Meta (${res?.data?.updatedTemplates ?? 0} updated).`);
+        } catch (err) {
+            toast.error(err?.message || 'Failed to sync templates from Meta');
+        } finally {
+            setIsSyncingMeta(false);
+        }
+    };
 
     useEffect(() => {
         fetchTemplates();
@@ -179,14 +194,26 @@ const TemplatesLibrary = () => {
                     </div>
 
                     <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 w-full md:w-auto">
-                        <button
-                            onClick={resetToDefaults}
-                            className="w-full sm:w-auto min-h-[42px] sm:min-h-0 justify-center whitespace-nowrap bg-[#1C1F26] border border-[#2D333B] hover:border-slate-500 text-slate-300 hover:text-white px-3 sm:px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
-                            title="Reset demo template records"
-                        >
-                            <RotateCcw size={14} className="shrink-0" />
-                            <span>Reset Demo Data</span>
-                        </button>
+                        {isApiAuthEnabled() ? (
+                            <button
+                                onClick={handleSyncFromMeta}
+                                disabled={isSyncingMeta}
+                                className="w-full sm:w-auto min-h-[42px] sm:min-h-0 justify-center whitespace-nowrap bg-[#1C1F26] border border-[#2D333B] hover:border-emerald-500/50 text-emerald-300 hover:text-white px-3 sm:px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 disabled:opacity-50"
+                                title="Sync approval statuses from Meta WABA"
+                            >
+                                <RefreshCcw size={14} className={`shrink-0 ${isSyncingMeta ? 'animate-spin' : ''}`} />
+                                <span>{isSyncingMeta ? 'Syncing...' : 'Sync from Meta'}</span>
+                            </button>
+                        ) : (
+                            <button
+                                onClick={resetToDefaults}
+                                className="w-full sm:w-auto min-h-[42px] sm:min-h-0 justify-center whitespace-nowrap bg-[#1C1F26] border border-[#2D333B] hover:border-slate-500 text-slate-300 hover:text-white px-3 sm:px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
+                                title="Reset demo template records"
+                            >
+                                <RotateCcw size={14} className="shrink-0" />
+                                <span>Reset Demo Data</span>
+                            </button>
+                        )}
 
                         <button
                             onClick={() => openCreateModal()}
@@ -451,8 +478,8 @@ const TemplatesLibrary = () => {
                                             {/* Interactive Actions */}
                                             <td className="px-6 py-4 text-right">
                                                 <div className="flex items-center justify-end gap-1.5">
-                                                    {/* Quick Demo Controls for In Review status */}
-                                                    {tpl.status === 'Pending' && (
+                                                    {/* Quick Demo Controls for In Review status (demo mode only) */}
+                                                    {!isApiAuthEnabled() && tpl.status === 'Pending' && (
                                                         <>
                                                             <button
                                                                 onClick={() => handleApprove(tpl)}
