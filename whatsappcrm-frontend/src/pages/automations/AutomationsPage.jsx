@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import useWhatsAppAutomationStore from '../../store/useWhatsAppAutomationStore';
 import useAppStore, { normalizeRoleKey } from '../../store/useStore';
+import { isApiAuthEnabled } from '../../services/api';
 import { resolveScopedCustomerId } from '../../lib/crmUtils';
 import AutomationRuleBuilderModal from '../../components/whatsapp/automations/AutomationRuleBuilderModal';
 import AutomationTestRunModal from '../../components/whatsapp/automations/AutomationTestRunModal';
@@ -16,9 +17,6 @@ import AutomationDeleteModal from '../../components/whatsapp/automations/Automat
 import ExecutionHistoryDetailModal from '../../components/whatsapp/automations/ExecutionHistoryDetailModal';
 import ExecutionHistoryTable from '../../components/whatsapp/automations/ExecutionHistoryTable';
 import BirthdayAutomationSection from '../../components/whatsapp/automations/BirthdayAutomationSection';
-import FestivalAutomationSection from '../../components/whatsapp/automations/FestivalAutomationSection';
-import AppointmentAutomationSection from '../../components/whatsapp/automations/AppointmentAutomationSection';
-import PaymentAutomationSection from '../../components/whatsapp/automations/PaymentAutomationSection';
 
 const AutomationsPage = () => {
     const {
@@ -50,9 +48,15 @@ const AutomationsPage = () => {
     const [isPresetMenuOpen, setIsPresetMenuOpen] = useState(false);
     const presetMenuRef = useRef(null);
 
+    const { role, user, selectedAccount } = useAppStore();
+    const apiMode = isApiAuthEnabled();
+    const [showFlowBuilder, setShowFlowBuilder] = useState(false);
+    const isSuperAdmin = normalizeRoleKey(role) === 'SUPER_ADMIN';
+    const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, 'All', user);
+
     useEffect(() => {
-        fetchAutomationsData();
-    }, [fetchAutomationsData]);
+        fetchAutomationsData(scopedTenantId).catch(() => {});
+    }, [fetchAutomationsData, scopedTenantId]);
 
     useEffect(() => {
         if (!isPresetMenuOpen) return;
@@ -66,15 +70,18 @@ const AutomationsPage = () => {
     }, [isPresetMenuOpen]);
 
     const presetOptions = [
-        { value: 'All', label: 'All Presets' },
-        { value: 'birthday', label: 'Birthday Wishes' },
-        { value: 'festival', label: 'Festival Greetings' },
-        { value: 'appointment_reminder', label: 'Appointment Reminder' },
-        { value: 'appointment_reschedule', label: 'Appointment Rescheduled' },
-        { value: 'payment_reminder', label: 'Payment Reminder' },
-        { value: 'custom', label: 'Custom Engine' },
+        { value: 'All', label: 'All Triggers' },
+        { value: 'appointment.booked', label: 'Appointment Booked' },
+        { value: 'appointment.reminder', label: '1-Day Appointment Reminder' },
+        { value: 'appointment.day_reminder', label: 'Same-Day Appointment Reminder' },
+        { value: 'appointment.rescheduled', label: 'Appointment Rescheduled' },
+        { value: 'appointment.cancelled', label: 'Appointment Cancelled' },
+        { value: 'payment.due', label: 'Payment Due' },
+        { value: 'payment.received', label: 'Payment Received' },
+        { value: 'birthday', label: 'Birthday Wish' },
+        { value: 'lead.created', label: 'New Lead Welcome' },
     ];
-    const selectedPresetLabel = presetOptions.find(opt => opt.value === typeFilter)?.label || 'All Presets';
+    const selectedPresetLabel = presetOptions.find(opt => opt.value === typeFilter)?.label || 'All Triggers';
     const [simulatedFeedback, setSimulatedFeedback] = useState(null);
     const [quietHoursEnabled, setQuietHoursEnabled] = useState(true);
     const [flowNodes, setFlowNodes] = useState([
@@ -83,10 +90,6 @@ const AutomationsPage = () => {
         { id: 'n3', kind: 'Action', title: 'Send WhatsApp Template', detail: 'Dispatch approved Utility / Welcome template' },
         { id: 'n4', kind: 'Webhook', title: 'HTTP POST Webhook (WA-6)', detail: 'POST https://hooks.business.example/crm-event' },
     ]);
-
-    const { role, user, selectedAccount } = useAppStore();
-    const isSuperAdmin = normalizeRoleKey(role) === 'SUPER_ADMIN';
-    const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, 'All', user);
 
     const stats = getOverallStats();
 
@@ -163,156 +166,138 @@ const AutomationsPage = () => {
     };
 
     return (
-        <div className="w-full max-w-full min-w-0 overflow-x-hidden min-h-screen bg-[#111318] text-white p-3.5 sm:p-6 lg:p-8 pb-28 sm:pb-8 space-y-4 sm:space-y-6">
-            {/* Quiet Hours & Visual Pabbly-Style Workflow Canvas (WA-3 / WA-6) */}
-            <div className="bg-[#16181D] border border-[#2D333B] rounded-2xl p-3.5 sm:p-4 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 sm:gap-3">
-                    <div className="min-w-0">
-                        <h2 className="text-xs font-black uppercase tracking-wider sm:tracking-widest text-white flex items-center gap-2 leading-snug">
-                            <Sparkles className="w-4 h-4 text-[#0085F5] sm:text-[#8B5CF6] shrink-0" />
-                            <span>
-                                Visual Flow Builder &amp; Quiet Hours
-                                <span className="hidden sm:inline"> (WA-3 / WA-6)</span>
-                            </span>
-                        </h2>
-                        <p className="hidden sm:block text-[11px] text-slate-400 mt-0.5">
-                            Reorder or add Trigger → Branching Condition → Template → HTTP Webhook nodes. Quiet Hours (9 PM–9 AM) defer non-urgent marketing sends.
-                        </p>
-                    </div>
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:flex-wrap w-full sm:w-auto">
-                        <label className="w-full sm:w-auto min-h-[40px] sm:min-h-0 inline-flex items-center justify-between sm:justify-start gap-2 px-3 py-2 sm:py-1.5 rounded-xl bg-[#111318] border border-[#2D333B] text-xs font-bold text-slate-200 cursor-pointer">
-                            <span className="inline-flex items-center gap-2">
-                                <input
-                                    type="checkbox"
-                                    checked={quietHoursEnabled}
-                                    onChange={(e) => setQuietHoursEnabled(e.target.checked)}
-                                    className="accent-[#0085F5] sm:accent-[#8B5CF6] w-4 h-4 sm:w-3.5 sm:h-3.5"
-                                />
-                                <span>Quiet Hours (9 PM–9 AM)</span>
-                            </span>
-                            <span className={`sm:hidden text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                quietHoursEnabled ? 'bg-emerald-500/15 text-emerald-700' : 'bg-slate-200 text-[#486581]'
-                            }`}>
-                                {quietHoursEnabled ? 'On' : 'Off'}
-                            </span>
-                        </label>
-                        <button
-                            type="button"
-                            onClick={() => setFlowNodes((prev) => [
-                                ...prev,
-                                { id: `n-${Date.now()}`, kind: 'Webhook', title: 'Custom HTTP Step', detail: 'POST JSON payload to external endpoint' }
-                            ])}
-                            className="w-full sm:w-auto min-h-[40px] sm:min-h-0 inline-flex items-center justify-center px-3.5 py-2 sm:px-3 sm:py-1.5 rounded-xl bg-[#0085F5] hover:bg-[#0072D6] sm:bg-[#8B5CF6]/20 sm:hover:bg-[#8B5CF6]/30 border border-[#0085F5] sm:border-[#8B5CF6]/40 text-xs font-bold text-white sm:text-[#5B21B6] shadow-sm sm:shadow-none transition-colors whitespace-nowrap"
-                        >
-                            + Add Webhook / Step
-                        </button>
-                    </div>
-                </div>
-                <div className="sm:hidden flex items-center justify-between text-[11px] pt-0.5">
-                    <span className="font-semibold text-[#486581]">Workflow Steps ({flowNodes.length})</span>
-                    <span className="font-semibold text-[#0085F5]">Swipe →</span>
-                </div>
-                <div className="flex items-stretch gap-2 overflow-x-auto overscroll-x-contain pb-1.5 sm:pb-1 snap-x snap-mandatory touch-pan-x" style={{ WebkitOverflowScrolling: 'touch' }}>
-                    {flowNodes.map((node, idx) => (
-                        <div key={node.id} className="flex items-center gap-2 shrink-0 snap-start">
-                            <div className="w-[216px] sm:w-56 min-h-[78px] sm:min-h-0 bg-[#111318] border border-[#2D333B] rounded-xl p-3 space-y-1 flex flex-col justify-center">
-                                <span className="text-[10px] font-black uppercase tracking-wider text-[#0085F5] sm:text-[#8B5CF6]">{node.kind}</span>
-                                <p className="text-xs font-bold text-white truncate">{node.title}</p>
-                                <p className="text-[11px] text-[#486581] sm:text-slate-400 truncate">{node.detail}</p>
-                            </div>
-                            {idx < flowNodes.length - 1 && (
-                                <ArrowUpRight className="w-4 h-4 text-slate-500 rotate-45 shrink-0" />
-                            )}
-                        </div>
-                    ))}
-                </div>
-            </div>
-
+        <div className="w-full max-w-full min-w-0 overflow-x-hidden min-h-screen bg-[#111318] text-white p-3.5 sm:p-6 lg:p-8 pb-28 sm:pb-8 space-y-4 sm:space-y-5">
             {/* Top Navigation & Header */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 border-b border-[#2D333B] pb-4 sm:pb-6">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 border-b border-[#2D333B] pb-4 sm:pb-5">
                 <div className="min-w-0">
-                    <div className="hidden sm:flex items-center gap-2 mb-1">
-                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#8B5CF6]/15 text-[#8B5CF6] border border-[#8B5CF6]/30 flex items-center gap-1.5">
-                            <Sparkles className="w-3 h-3" />
-                            Core Engine
-                        </span>
-                    </div>
                     <div className="flex items-start sm:items-center gap-2.5">
                         <div className="w-9 h-9 sm:w-auto sm:h-auto rounded-xl sm:rounded-none bg-[#0085F5]/10 sm:bg-transparent border border-[#0085F5]/20 sm:border-0 flex items-center justify-center shrink-0 mt-0.5 sm:mt-0">
                             <Zap className="w-5 h-5 sm:w-6 sm:h-6 text-[#0085F5] sm:text-[#8B5CF6]" />
                         </div>
                         <div className="min-w-0 flex-1">
                             <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight leading-tight">
-                                Omnichannel Automation &amp; Trigger Engine
+                                Trigger Automations
                             </h1>
-                            <p className="sm:hidden text-xs text-[#486581] mt-1 leading-relaxed">
-                                Automate reminders, follow-ups, and webhook workflows.
+                            <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+                                Automate appointment reminders, payment alerts, birthday wishes, and inbound webhook triggers.
                             </p>
                         </div>
                     </div>
-                    <p className="hidden sm:block text-xs text-slate-400 mt-1 max-w-2xl">
-                        Universal event-driven and recurring workflow engine. Powers automated Birthday wishes, Appointment reminders, Payment Due notices, Renewal alerts, and Custom Reminders with webhook actions.
-                    </p>
                 </div>
 
-                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 w-full md:w-auto">
-                    {/* Simulated Webhook Trigger Dropdown */}
-                    <div className="relative w-full sm:w-auto">
-                        <button
-                            type="button"
-                            onClick={() => setIsTriggerMenuOpen(!isTriggerMenuOpen)}
-                            className="w-full sm:w-auto min-h-[42px] sm:min-h-0 justify-center whitespace-nowrap inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2.5 rounded-xl bg-[#1C1F26] border border-[#2D333B] hover:border-slate-500 text-xs font-bold sm:font-semibold text-slate-300 hover:text-white transition-all shadow-sm"
-                        >
-                            <Radio className="w-3.5 h-3.5 text-blue-500 sm:text-blue-400 animate-pulse shrink-0" />
-                            <span>
-                                Simulate <span className="hidden sm:inline">External </span>Trigger
-                            </span>
-                        </button>
+                <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto justify-end">
+                    <label className="min-h-[38px] inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#16181D] border border-[#2D333B] text-xs font-semibold text-slate-300 cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={quietHoursEnabled}
+                            onChange={(e) => setQuietHoursEnabled(e.target.checked)}
+                            className="accent-[#8B5CF6] w-3.5 h-3.5"
+                        />
+                        <span>Quiet Hours (9 PM–9 AM)</span>
+                    </label>
 
-                        {isTriggerMenuOpen && (
-                            <div
-                                className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-60 max-w-[calc(100vw-28px)] sm:w-64 border border-slate-200 rounded-xl shadow-2xl p-2 z-50 text-xs space-y-1"
-                                style={{ backgroundColor: '#ffffff', background: '#ffffff' }}
+                    <button
+                        type="button"
+                        onClick={() => setShowFlowBuilder((prev) => !prev)}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#16181D] border border-[#2D333B] hover:border-slate-500 text-xs font-semibold text-slate-300 hover:text-white transition-colors"
+                    >
+                        <Sliders className="w-3.5 h-3.5" />
+                        <span>{showFlowBuilder ? 'Hide Flow' : 'Flow Preview'}</span>
+                    </button>
+
+                    {/* Simulated Webhook Trigger Dropdown (demo mode only) */}
+                    {!apiMode && (
+                        <div className="relative">
+                            <button
+                                type="button"
+                                onClick={() => setIsTriggerMenuOpen(!isTriggerMenuOpen)}
+                                className="min-h-[38px] justify-center whitespace-nowrap inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1C1F26] border border-[#2D333B] hover:border-slate-500 text-xs font-semibold text-slate-300 hover:text-white transition-all shadow-sm"
                             >
-                                <p className="px-2.5 py-1 text-[10px] text-slate-500 font-bold uppercase tracking-wider">
-                                    Simulate Webhook Event:
-                                </p>
-                                <button
-                                    type="button"
-                                    onClick={() => handleSimulateExternalTrigger('crm.appointment_rescheduled', 'Appointment Rescheduled')}
-                                    className="w-full min-h-[38px] sm:min-h-0 text-left px-2.5 py-2 sm:py-1.5 rounded-lg hover:bg-[#1C1F26] text-slate-300 hover:text-white transition-colors"
+                                <Radio className="w-3.5 h-3.5 text-blue-400 animate-pulse shrink-0" />
+                                <span>Simulate Trigger</span>
+                            </button>
+
+                            {isTriggerMenuOpen && (
+                                <div
+                                    className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-60 max-w-[calc(100vw-28px)] sm:w-64 border border-slate-200 rounded-xl shadow-2xl p-2 z-50 text-xs space-y-1"
+                                    style={{ backgroundColor: '#ffffff', background: '#ffffff' }}
                                 >
-                                    Appointment Rescheduled
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => handleSimulateExternalTrigger('crm.appointment_cancelled', 'Appointment Cancelled')}
-                                    className="w-full min-h-[38px] sm:min-h-0 text-left px-2.5 py-2 sm:py-1.5 rounded-lg hover:bg-[#1C1F26] text-slate-300 hover:text-white transition-colors"
-                                >
-                                    Appointment Cancelled
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => handleSimulateExternalTrigger('crm.payment_received', 'Payment Received')}
-                                    className="w-full min-h-[38px] sm:min-h-0 text-left px-2.5 py-2 sm:py-1.5 rounded-lg hover:bg-[#1C1F26] text-slate-300 hover:text-white transition-colors"
-                                >
-                                    Invoice Payment Received
-                                </button>
-                            </div>
-                        )}
-                    </div>
+                                    <p className="px-2.5 py-1 text-[10px] text-slate-500 font-bold uppercase tracking-wider">
+                                        Simulate Webhook Event:
+                                    </p>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSimulateExternalTrigger('crm.appointment_rescheduled', 'Appointment Rescheduled')}
+                                        className="w-full min-h-[38px] sm:min-h-0 text-left px-2.5 py-2 sm:py-1.5 rounded-lg hover:bg-[#1C1F26] text-slate-300 hover:text-white transition-colors"
+                                    >
+                                        Appointment Rescheduled
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSimulateExternalTrigger('crm.appointment_cancelled', 'Appointment Cancelled')}
+                                        className="w-full min-h-[38px] sm:min-h-0 text-left px-2.5 py-2 sm:py-1.5 rounded-lg hover:bg-[#1C1F26] text-slate-300 hover:text-white transition-colors"
+                                    >
+                                        Appointment Cancelled
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSimulateExternalTrigger('crm.payment_received', 'Payment Received')}
+                                        className="w-full min-h-[38px] sm:min-h-0 text-left px-2.5 py-2 sm:py-1.5 rounded-lg hover:bg-[#1C1F26] text-slate-300 hover:text-white transition-colors"
+                                    >
+                                        Invoice Payment Received
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     {/* Create Automation CTA */}
                     <button
                         type="button"
                         onClick={() => openBuilder()}
-                        className="w-full sm:w-auto min-h-[42px] sm:min-h-0 justify-center whitespace-nowrap inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 rounded-xl bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-bold text-white transition-all shadow-lg shadow-[#8B5CF6]/20 active:scale-95"
+                        className="min-h-[38px] justify-center whitespace-nowrap inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#8B5CF6] hover:bg-[#7C3AED] text-xs font-bold text-white transition-all shadow-lg shadow-[#8B5CF6]/20 active:scale-95"
                     >
                         <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
                         <span>Create Automation</span>
                     </button>
                 </div>
             </div>
+
+            {/* Collapsible Visual Flow Preview */}
+            {showFlowBuilder && (
+                <div className="bg-[#16181D] border border-[#2D333B] rounded-2xl p-3.5 sm:p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-slate-200 flex items-center gap-2">
+                            <Sparkles className="w-4 h-4 text-[#8B5CF6]" />
+                            Trigger &rarr; Condition &rarr; WhatsApp Template &rarr; Webhook Pipeline
+                        </p>
+                        <button
+                            type="button"
+                            onClick={() => setFlowNodes((prev) => [
+                                ...prev,
+                                { id: `n-${Date.now()}`, kind: 'Webhook', title: 'Custom HTTP Step', detail: 'POST JSON payload to external endpoint' }
+                            ])}
+                            className="px-3 py-1 rounded-lg bg-[#8B5CF6]/20 border border-[#8B5CF6]/40 text-xs font-bold text-white"
+                        >
+                            + Add Webhook Step
+                        </button>
+                    </div>
+                    <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
+                        {flowNodes.map((node, idx) => (
+                            <div key={node.id} className="flex items-center gap-2 shrink-0">
+                                <div className="w-52 bg-[#111318] border border-[#2D333B] rounded-xl p-2.5 space-y-0.5">
+                                    <span className="text-[10px] font-black uppercase tracking-wider text-[#8B5CF6]">{node.kind}</span>
+                                    <p className="text-xs font-bold text-white truncate">{node.title}</p>
+                                    <p className="text-[11px] text-slate-400 truncate">{node.detail}</p>
+                                </div>
+                                {idx < flowNodes.length - 1 && (
+                                    <ArrowUpRight className="w-4 h-4 text-slate-500 rotate-45 shrink-0" />
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
 
             {/* Simulated Trigger Feedback Toast */}
             {simulatedFeedback && (
@@ -333,136 +318,88 @@ const AutomationsPage = () => {
                 </div>
             )}
 
-            {/* Aggregated Metric Cards (6 Primary Telemetry Counters) */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-6 gap-2.5 sm:gap-3">
-                <div className="p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-h-[68px] sm:min-h-0 flex flex-col justify-between min-w-0">
-                    <span className="text-[10px] text-slate-400 uppercase font-bold sm:font-semibold truncate">Total Automations</span>
-                    <p className="text-xl font-bold text-white mt-1 leading-none">{stats.totalAutomations}</p>
-                    <span className="hidden sm:inline text-[10px] text-slate-500 mt-1">Configured rules</span>
+            {/* Clean Summary Counters (3 Core Metrics) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] flex items-center justify-between">
+                    <div>
+                        <span className="text-[10px] text-emerald-400 uppercase font-bold flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Active Rules
+                        </span>
+                        <p className="text-xl font-bold text-white mt-1 leading-none">{stats.activeAutomations}</p>
+                        <span className="text-[10px] text-slate-400 mt-1 block">
+                            {stats.totalAutomations} total &bull; {stats.pausedAutomations} paused
+                        </span>
+                    </div>
+                    <Zap className="w-5 h-5 text-emerald-400 shrink-0" />
                 </div>
-                <div className="p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-h-[68px] sm:min-h-0 flex flex-col justify-between min-w-0">
-                    <span className="text-[10px] text-emerald-600 sm:text-emerald-400 uppercase font-bold sm:font-semibold flex items-center gap-1 truncate">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 sm:bg-emerald-400 shrink-0"></span> Active
-                    </span>
-                    <p className="text-xl font-bold text-emerald-600 sm:text-emerald-400 mt-1 leading-none">{stats.activeAutomations}</p>
-                    <span className="hidden sm:inline text-[10px] text-slate-500 mt-1">Listening to events</span>
+
+                <div className="p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] flex items-center justify-between">
+                    <div>
+                        <span className="text-[10px] text-purple-400 uppercase font-bold flex items-center gap-1">
+                            <Clock className="w-3 h-3" /> Scheduled Pending
+                        </span>
+                        <p className="text-xl font-bold text-purple-400 mt-1 leading-none">{stats.scheduledExecutions}</p>
+                        <span className="text-[10px] text-slate-400 mt-1 block">Upcoming reminders &amp; triggers</span>
+                    </div>
+                    <Calendar className="w-5 h-5 text-purple-400 shrink-0" />
                 </div>
-                <div className="p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-h-[68px] sm:min-h-0 flex flex-col justify-between min-w-0">
-                    <span className="text-[10px] text-amber-600 sm:text-amber-400 uppercase font-bold sm:font-semibold truncate">Paused</span>
-                    <p className="text-xl font-bold text-amber-600 sm:text-amber-400 mt-1 leading-none">{stats.pausedAutomations}</p>
-                    <span className="hidden sm:inline text-[10px] text-slate-500 mt-1">Inactive</span>
-                </div>
-                <div className="p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-h-[68px] sm:min-h-0 flex flex-col justify-between min-w-0">
-                    <span className="text-[10px] text-purple-600 sm:text-purple-400 uppercase font-bold sm:font-semibold flex items-center gap-1 truncate">
-                        <Clock className="w-3 h-3 shrink-0" /> Scheduled
-                    </span>
-                    <p className="text-xl font-bold text-purple-600 sm:text-purple-400 mt-1 leading-none">{stats.scheduledExecutions}</p>
-                    <span className="hidden sm:inline text-[10px] text-slate-500 mt-1">Recurring queues</span>
-                </div>
-                <div className="p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-h-[68px] sm:min-h-0 flex flex-col justify-between min-w-0">
-                    <span className="text-[10px] text-emerald-600 sm:text-[#25D366] uppercase font-bold sm:font-semibold flex items-center gap-1 truncate">
-                        <CheckCircle2 className="w-3 h-3 shrink-0" /> Successful Runs
-                    </span>
-                    <p className="text-xl font-bold text-emerald-600 sm:text-[#25D366] mt-1 leading-none">{stats.successfulExecutions}</p>
-                    <span className="hidden sm:inline text-[10px] text-slate-500 mt-1">Dispatched logs</span>
-                </div>
-                <div className="p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-h-[68px] sm:min-h-0 flex flex-col justify-between min-w-0">
-                    <span className="text-[10px] text-rose-600 sm:text-rose-400 uppercase font-bold sm:font-semibold truncate">Failed Runs</span>
-                    <p className="text-xl font-bold text-rose-600 sm:text-rose-400 mt-1 leading-none">{stats.failedExecutions}</p>
-                    <span className="hidden sm:inline text-[10px] text-slate-500 mt-1">Flagged errors</span>
+
+                <div className="p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] flex items-center justify-between">
+                    <div>
+                        <span className="text-[10px] text-[#25D366] uppercase font-bold flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" /> Execution Runs
+                        </span>
+                        <p className="text-xl font-bold text-[#25D366] mt-1 leading-none">{stats.successfulExecutions}</p>
+                        <span className="text-[10px] text-slate-400 mt-1 block">
+                            Successful &bull; {stats.failedExecutions} failed
+                        </span>
+                    </div>
+                    <History className="w-5 h-5 text-[#25D366] shrink-0" />
                 </div>
             </div>
 
-            {/* Tab Navigation: Rules vs Birthday vs Festival vs Execution History */}
+            {/* Clean 3-Tab CRM Navigation */}
             <div className="flex border-b border-[#2D333B] overflow-x-auto overscroll-x-contain touch-pan-x" style={{ WebkitOverflowScrolling: 'touch' }}>
                 <button
                     type="button"
                     onClick={() => setActiveTab('rules')}
-                    className={`min-h-[40px] sm:min-h-0 flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs font-bold border-b-2 transition-all whitespace-nowrap shrink-0 ${
-                        activeTab === 'rules' || activeTab === 'automations'
+                    className={`min-h-[40px] sm:min-h-0 flex items-center gap-1.5 px-3.5 sm:px-4 py-2.5 text-xs font-bold border-b-2 transition-all whitespace-nowrap shrink-0 ${
+                        activeTab !== 'birthday' && activeTab !== 'history'
                             ? 'border-[#8B5CF6] text-white bg-[#16181D]/40'
                             : 'border-transparent text-slate-400 hover:text-white'
                     }`}
                 >
-                    <Zap className="w-4 h-4 text-[#8B5CF6] shrink-0" />
-                    Workflow Rules ({automations.length})
+                    <Zap className="w-3.5 h-3.5 text-[#8B5CF6] shrink-0" />
+                    Automation Rules ({automations.length})
                 </button>
                 <button
                     type="button"
                     onClick={() => setActiveTab('birthday')}
-                    className={`min-h-[40px] sm:min-h-0 flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs font-bold border-b-2 transition-all whitespace-nowrap shrink-0 ${
+                    className={`min-h-[40px] sm:min-h-0 flex items-center gap-1.5 px-3.5 sm:px-4 py-2.5 text-xs font-bold border-b-2 transition-all whitespace-nowrap shrink-0 ${
                         activeTab === 'birthday'
                             ? 'border-[#EC4899] text-white bg-[#16181D]/40'
                             : 'border-transparent text-slate-400 hover:text-white'
                     }`}
                 >
-                    <Cake className="w-4 h-4 text-[#EC4899] shrink-0" />
-                    Birthday Recipe
-                    <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#EC4899]/15 text-[#EC4899] border border-[#EC4899]/30">
-                        Annual
-                    </span>
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setActiveTab('appointments')}
-                    className={`min-h-[40px] sm:min-h-0 flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs font-bold border-b-2 transition-all whitespace-nowrap shrink-0 ${
-                        activeTab === 'appointments'
-                            ? 'border-indigo-400 text-white bg-[#16181D]/40'
-                            : 'border-transparent text-slate-400 hover:text-white'
-                    }`}
-                >
-                    <CalendarClock className="w-4 h-4 text-indigo-400 shrink-0" />
-                    Appointment Recipe
-                    <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/15 text-indigo-400 border border-indigo-500/30">
-                        24h &amp; 2h
-                    </span>
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setActiveTab('payments')}
-                    className={`min-h-[40px] sm:min-h-0 flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs font-bold border-b-2 transition-all whitespace-nowrap shrink-0 ${
-                        activeTab === 'payments'
-                            ? 'border-emerald-400 text-white bg-[#16181D]/40'
-                            : 'border-transparent text-slate-400 hover:text-white'
-                    }`}
-                >
-                    <DollarSign className="w-4 h-4 text-emerald-400 shrink-0" />
-                    Fee Due Recipe
-                    <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                        Invoices
-                    </span>
-                </button>
-                <button
-                    type="button"
-                    onClick={() => setActiveTab('festival')}
-                    className={`min-h-[40px] sm:min-h-0 flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs font-bold border-b-2 transition-all whitespace-nowrap shrink-0 ${
-                        activeTab === 'festival' || activeTab === 'custom'
-                            ? 'border-[#F59E0B] text-white bg-[#16181D]/40'
-                            : 'border-transparent text-slate-400 hover:text-white'
-                    }`}
-                >
-                    <Flame className="w-4 h-4 text-[#F59E0B] shrink-0" />
-                    Custom &amp; Renewal Reminders
-                    <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#F59E0B]/15 text-[#F59E0B] border border-[#F59E0B]/30">
-                        Festivals Merged
-                    </span>
+                    <Cake className="w-3.5 h-3.5 text-[#EC4899] shrink-0" />
+                    Birthday
                 </button>
                 <button
                     type="button"
                     onClick={() => setActiveTab('history')}
-                    className={`min-h-[40px] sm:min-h-0 flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 py-2.5 sm:py-3 text-xs font-bold border-b-2 transition-all whitespace-nowrap shrink-0 ${
+                    className={`min-h-[40px] sm:min-h-0 flex items-center gap-1.5 px-3.5 sm:px-4 py-2.5 text-xs font-bold border-b-2 transition-all whitespace-nowrap shrink-0 ${
                         activeTab === 'history'
                             ? 'border-cyan-400 text-white bg-[#16181D]/40'
                             : 'border-transparent text-slate-400 hover:text-white'
                     }`}
                 >
-                    <History className="w-4 h-4 text-cyan-400 shrink-0" />
-                    Execution History &amp; Audit Logs
+                    <History className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                    Execution Logs
                 </button>
             </div>
 
-            {/* TAB 1: COMMON AUTOMATION RULES */}
-            {(activeTab === 'rules' || activeTab === 'automations') && (
+            {/* TAB 1: UNIFIED CRM AUTOMATION RULES */}
+            {activeTab !== 'birthday' && activeTab !== 'history' && (
                 <div className="space-y-3.5 sm:space-y-4">
                     {/* Search & Filter Controls */}
                     <div className="relative z-20 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3 bg-[#16181D] p-3.5 sm:p-4 rounded-2xl border border-[#2D333B] w-full min-w-0">
@@ -870,15 +807,17 @@ const AutomationsPage = () => {
 
                                                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
                                                         <div className="inline-flex items-center gap-1.5">
-                                                            {/* Run Test */}
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => openTestModal(auto)}
-                                                                title="Run Test Simulation"
-                                                                className="p-1.5 rounded-lg bg-[#8B5CF6]/20 border border-[#8B5CF6]/30 text-[#8B5CF6] hover:bg-[#8B5CF6]/30 transition-colors"
-                                                            >
-                                                                <Play className="w-3.5 h-3.5" />
-                                                            </button>
+                                                            {/* Run Test (demo mode only) */}
+                                                            {!apiMode && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openTestModal(auto)}
+                                                                    title="Run Test Simulation"
+                                                                    className="p-1.5 rounded-lg bg-[#8B5CF6]/20 border border-[#8B5CF6]/30 text-[#8B5CF6] hover:bg-[#8B5CF6]/30 transition-colors"
+                                                                >
+                                                                    <Play className="w-3.5 h-3.5" />
+                                                                </button>
+                                                            )}
 
                                                             {/* View Details */}
                                                             <button
@@ -968,22 +907,7 @@ const AutomationsPage = () => {
                 <BirthdayAutomationSection />
             )}
 
-            {/* TAB 3: FESTIVAL AUTOMATION */}
-            {activeTab === 'festival' && (
-                <FestivalAutomationSection />
-            )}
-
-            {/* TAB 4: APPOINTMENT AUTOMATION */}
-            {activeTab === 'appointments' && (
-                <AppointmentAutomationSection />
-            )}
-
-            {/* TAB 5: PAYMENT REMINDER AUTOMATION */}
-            {activeTab === 'payments' && (
-                <PaymentAutomationSection />
-            )}
-
-            {/* TAB 6: EXECUTION HISTORY */}
+            {/* TAB 3: EXECUTION HISTORY */}
             {activeTab === 'history' && (
                 <ExecutionHistoryTable />
             )}

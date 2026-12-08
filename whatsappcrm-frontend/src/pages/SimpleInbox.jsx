@@ -465,10 +465,10 @@ const SimpleInbox = () => {
                             </button>
                         </div>
 
-                        {/* Desktop Connection Controls & Sandbox Notice */}
+                        {/* Desktop Connection Controls */}
                         <div className="hidden sm:flex flex-wrap items-center justify-end gap-2 w-auto shrink-0">
                             <span className="inline-flex text-[10px] font-bold text-slate-400 bg-[#111318] border border-[#2D333B] px-2.5 py-1 rounded-lg">
-                                Simulated Cloud API v20.0
+                                {isApiAuthEnabled() ? 'Meta Cloud API v21.0' : 'Simulated Cloud API v20.0'}
                             </span>
 
                             {!isAgent && (account.connected ? (
@@ -791,30 +791,32 @@ const SimpleInbox = () => {
                                                     <span className="hidden md:inline">{selectedConv.aiPaused ? 'Human Takeover' : 'AI Active'}</span>
                                                 </button>
 
-                                                {/* Simulate STOP Opt-Out Toggle (Bidirectional Sync) */}
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        const nextOptOut = !selectedConv.optedOut;
-                                                        toggleConversationOptOut(selectedConv.id, nextOptOut);
-                                                        updateLeadConsent({
-                                                            leadId: selectedConv.lead_id,
-                                                            phone: selectedConv.lead_phone,
-                                                            customerId: selectedConv.customerId,
-                                                            consentStatus: nextOptOut ? 'Opted Out' : 'Opted In',
-                                                            source: 'Shared Inbox STOP Toggle',
-                                                        });
-                                                        toast[nextOptOut ? 'info' : 'success'](nextOptOut ? 'Customer sent STOP. Opt-out synced to CRM.' : 'Opt-out cleared and synced to CRM.');
-                                                    }}
-                                                    className={`w-8 h-8 sm:w-auto sm:h-auto justify-center sm:px-2.5 sm:py-1.5 lg:px-2 lg:py-1 2xl:px-2.5 2xl:py-1.5 whitespace-nowrap rounded-lg sm:rounded-xl text-xs lg:!text-[11px] 2xl:!text-xs font-bold transition-all flex items-center gap-1 active:scale-95 shadow-sm border ${selectedConv.optedOut
-                                                        ? 'bg-rose-500/20 border-rose-500 text-rose-700'
-                                                        : 'bg-[#111318] border-[#2D333B] text-slate-400 hover:text-white'
-                                                        }`}
-                                                    title="Simulate customer sending STOP opt-out keyword"
-                                                >
-                                                    <ShieldAlert size={13} className={selectedConv.optedOut ? 'text-rose-400' : 'text-slate-400'} />
-                                                    <span className="hidden md:inline">{selectedConv.optedOut ? 'Opted Out' : 'Simulate STOP'}</span>
-                                                </button>
+                                                {/* Simulate STOP Opt-Out Toggle (demo mode only; read-only badge when opted out in API mode) */}
+                                                {(!isApiAuthEnabled() || selectedConv.optedOut) && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            const nextOptOut = !selectedConv.optedOut;
+                                                            toggleConversationOptOut(selectedConv.id, nextOptOut);
+                                                            updateLeadConsent({
+                                                                leadId: selectedConv.lead_id,
+                                                                phone: selectedConv.lead_phone,
+                                                                customerId: selectedConv.customerId,
+                                                                consentStatus: nextOptOut ? 'Opted Out' : 'Opted In',
+                                                                source: 'Shared Inbox STOP Toggle',
+                                                            });
+                                                            toast[nextOptOut ? 'info' : 'success'](nextOptOut ? 'Customer opted out.' : 'Opt-out cleared and synced to CRM.');
+                                                        }}
+                                                        className={`w-8 h-8 sm:w-auto sm:h-auto justify-center sm:px-2.5 sm:py-1.5 lg:px-2 lg:py-1 2xl:px-2.5 2xl:py-1.5 whitespace-nowrap rounded-lg sm:rounded-xl text-xs lg:!text-[11px] 2xl:!text-xs font-bold transition-all flex items-center gap-1 active:scale-95 shadow-sm border ${selectedConv.optedOut
+                                                            ? 'bg-rose-500/20 border-rose-500 text-rose-700'
+                                                            : 'bg-[#111318] border-[#2D333B] text-slate-400 hover:text-white'
+                                                            }`}
+                                                        title={isApiAuthEnabled() ? 'Clear customer opt-out status' : 'Simulate customer sending STOP opt-out keyword'}
+                                                    >
+                                                        <ShieldAlert size={13} className={selectedConv.optedOut ? 'text-rose-400' : 'text-slate-400'} />
+                                                        <span className="hidden md:inline">{selectedConv.optedOut ? 'Opted Out' : 'Simulate STOP'}</span>
+                                                    </button>
+                                                )}
 
                                                 {!isApiAuthEnabled() && (
                                                     <>
@@ -939,7 +941,11 @@ const SimpleInbox = () => {
                                                     <div className="h-full flex flex-col items-center justify-center text-center text-slate-500 py-12">
                                                         <MessageSquare size={36} className="text-slate-600 mb-2" />
                                                         <p className="text-sm font-bold text-slate-300">No message history</p>
-                                                        <p className="text-xs text-slate-500 max-w-xs mt-1">Send a message below or click Simulate Reply to start the conversation.</p>
+                                                        <p className="text-xs text-slate-500 max-w-xs mt-1">
+                                                            {isApiAuthEnabled()
+                                                                ? 'Send a message below to start the conversation.'
+                                                                : 'Send a message below or click Simulate Reply to start the conversation.'}
+                                                        </p>
                                                     </div>
                                                 ) : (
                                                     messages.map((msg) => {

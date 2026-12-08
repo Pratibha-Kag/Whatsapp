@@ -5,6 +5,7 @@ import {
     Zap, AlertTriangle, ShieldCheck, RefreshCw, Cpu, ChevronDown 
 } from 'lucide-react';
 import useWhatsAppSalesAgentStore from '../../../store/useWhatsAppSalesAgentStore';
+import { isApiAuthEnabled } from '../../../services/api';
 
 const ResponsiveSelect = ({ id, value, options, onChange, mono = false, ariaLabel }) => {
     const [open, setOpen] = useState(false);
@@ -107,6 +108,7 @@ const ProviderConfigModal = () => {
         connectionTestResult
     } = useWhatsAppSalesAgentStore();
 
+    const apiMode = isApiAuthEnabled();
     const [formConfig, setFormConfig] = useState({ ...config });
     const [selectedProviderId, setSelectedProviderId] = useState(config.selectedProvider || 'chatgpt');
     const [feedback, setFeedback] = useState(null);
@@ -154,11 +156,13 @@ const ProviderConfigModal = () => {
                             <h2 className="text-sm sm:text-base font-bold text-white flex flex-wrap items-center gap-2 leading-snug">
                                 <span>AI Provider Configuration</span>
                                 <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/20 text-purple-400 border border-purple-500/30 shrink-0">
-                                    Simulated Sandbox
+                                    {apiMode ? 'Global OpenAI' : 'Simulated Sandbox'}
                                 </span>
                             </h2>
                             <p className="text-xs text-slate-400 mt-1 leading-relaxed break-words">
-                                Configure OpenAI ChatGPT or Moonshot Kimi AI reasoning models.
+                                {apiMode
+                                    ? 'Select the OpenAI reasoning model for this workspace (powered by platform global key).'
+                                    : 'Configure OpenAI ChatGPT or Moonshot Kimi AI reasoning models.'}
                             </p>
                         </div>
                     </div>
@@ -187,8 +191,10 @@ const ProviderConfigModal = () => {
 
                     {/* Provider Select Cards */}
                     <div className="space-y-2">
-                        <label className="block text-xs font-semibold text-slate-300">Select AI Provider</label>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <label className="block text-xs font-semibold text-slate-300">
+                            {apiMode ? 'Active AI Provider' : 'Select AI Provider'}
+                        </label>
+                        <div className={`grid grid-cols-1 ${apiMode ? '' : 'sm:grid-cols-2'} gap-3`}>
                             {/* ChatGPT Option */}
                             <button
                                 type="button"
@@ -207,42 +213,44 @@ const ProviderConfigModal = () => {
                                     <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${selectedProviderId === 'chatgpt' ? 'bg-[#10A37F]' : 'bg-slate-700'}`} />
                                 </div>
                                 <p className="text-[11px] text-slate-400 leading-relaxed break-words">
-                                    High-accuracy reasoning with GPT-4o. Best for consultative sales.
+                                    High-accuracy reasoning with GPT-4o / GPT-4o-mini via global Super Admin OpenAI key.
                                 </p>
                             </button>
 
-                            {/* Kimi Option */}
-                            <button
-                                type="button"
-                                onClick={() => setSelectedProviderId('kimi')}
-                                className={`p-3.5 sm:p-4 rounded-xl border text-left transition-all relative flex flex-col justify-between min-w-0 ${
-                                    selectedProviderId === 'kimi'
-                                        ? 'bg-[#1C1F26] border-[#6366F1] shadow-lg shadow-[#6366F1]/10'
-                                        : 'bg-[#111318] border-[#2D333B] hover:border-slate-600'
-                                }`}
-                            >
-                                <div className="flex items-center justify-between gap-2 mb-2">
-                                    <div className="flex items-center gap-2 min-w-0">
-                                        <BrainCircuit className="w-4 h-4 text-[#6366F1] shrink-0" />
-                                        <span className="text-xs font-bold text-white truncate">Moonshot Kimi</span>
+                            {/* Kimi Option (demo mode only) */}
+                            {!apiMode && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedProviderId('kimi')}
+                                    className={`p-3.5 sm:p-4 rounded-xl border text-left transition-all relative flex flex-col justify-between min-w-0 ${
+                                        selectedProviderId === 'kimi'
+                                            ? 'bg-[#1C1F26] border-[#6366F1] shadow-lg shadow-[#6366F1]/10'
+                                            : 'bg-[#111318] border-[#2D333B] hover:border-slate-600'
+                                    }`}
+                                >
+                                    <div className="flex items-center justify-between gap-2 mb-2">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <BrainCircuit className="w-4 h-4 text-[#6366F1] shrink-0" />
+                                            <span className="text-xs font-bold text-white truncate">Moonshot Kimi</span>
+                                        </div>
+                                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${selectedProviderId === 'kimi' ? 'bg-[#6366F1]' : 'bg-slate-700'}`} />
                                     </div>
-                                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${selectedProviderId === 'kimi' ? 'bg-[#6366F1]' : 'bg-slate-700'}`} />
-                                </div>
-                                <p className="text-[11px] text-slate-400 leading-relaxed break-words">
-                                    Long-context bilingual reasoning with Kimi k1.5. Ideal for complex documents.
-                                </p>
-                            </button>
+                                    <p className="text-[11px] text-slate-400 leading-relaxed break-words">
+                                        Long-context bilingual reasoning with Kimi k1.5. Ideal for complex documents.
+                                    </p>
+                                </button>
+                            )}
                         </div>
                     </div>
 
                     {/* Model Selection Dropdown */}
                     <div className="space-y-1.5 min-w-0">
                         <label htmlFor="provider-model-select" className="block text-xs font-semibold text-slate-300 break-words">
-                            Simulated Model Engine ({currentProvider.name})
+                            {apiMode ? `Model Engine (${currentProvider.name})` : `Simulated Model Engine (${currentProvider.name})`}
                         </label>
                         <ResponsiveSelect
                             id="provider-model-select"
-                            ariaLabel={`Simulated Model Engine (${currentProvider.name})`}
+                            ariaLabel={`${apiMode ? 'Model Engine' : 'Simulated Model Engine'} (${currentProvider.name})`}
                             mono
                             value={currentProvider.selectedModel}
                             onChange={handleModelChange}

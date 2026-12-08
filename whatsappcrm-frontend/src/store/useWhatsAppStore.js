@@ -153,7 +153,7 @@ const useWhatsAppStore = create((set, get) => ({
     filterTab: 'all', // 'all' | 'unread' | 'read'
     channelFilter: 'all', // 'all' | 'WhatsApp' | 'Telegram'
     categoryTab: 'All Contacts', // 'All Contacts' | 'Order Request' | 'Unreplied' | 'Tickets'
-    isStatsOpen: true,
+    isStatsOpen: false,
     isConnectModalOpen: false,
     isDisconnectModalOpen: false,
     mobileView: 'list', // 'list' | 'chat'

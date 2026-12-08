@@ -27,7 +27,18 @@ const clearLegacySalesAgentStorage = () => {
 clearLegacySalesAgentStorage();
 
 const loadPersistedProviders = () => {
-    if (isApiAuthEnabled()) return initialSalesAgentProviders;
+    if (isApiAuthEnabled()) {
+        return {
+            ...initialSalesAgentProviders,
+            chatgpt: {
+                ...initialSalesAgentProviders.chatgpt,
+                status: 'Platform Global Key',
+                selectedModel: 'gpt-4o-mini',
+                models: initialSalesAgentProviders.chatgpt.models.filter((m) => m.id !== 'gpt-6.2-sol'),
+                endpoint: 'https://api.openai.com/v1/chat/completions',
+            },
+        };
+    }
     try {
         const item = localStorage.getItem(PROVIDERS_STORAGE_KEY);
         if (item) {
@@ -53,6 +64,13 @@ const loadPersistedConfig = () => {
     if (isApiAuthEnabled()) {
         return {
             ...initialSalesAgentConfig,
+            selectedProvider: 'chatgpt',
+            autoFallbackEnabled: false,
+            simulateOutage: false,
+            businessInfo: {
+                ...(initialSalesAgentConfig.businessInfo || {}),
+                supportEmail: '',
+            },
             knowledgeBase: [],
         };
     }
@@ -620,8 +638,10 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
     getDashboardStats: () => {
         const config = get().config;
         const activities = get().activityHistory || [];
-        const repliesCount = activities.filter(a => a.activityType === 'Simulated Reply').length;
-        const testsCount = activities.filter(a => a.activityType === 'Connection Test').length;
+        const repliesCount = isApiAuthEnabled()
+            ? activities.filter(a => a.status === 'Success' && a.activityType !== 'PromptTest' && a.activityType !== 'ConnectionTest').length
+            : activities.filter(a => a.activityType === 'Simulated Reply').length;
+        const testsCount = activities.filter(a => a.activityType === 'Connection Test' || a.activityType === 'PromptTest').length;
         const activeProviderObj = get().providers[config.selectedProvider] || get().providers.chatgpt;
 
         let statusLabel = 'Active';
@@ -634,8 +654,8 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
             providerName: activeProviderObj.name,
             providerModel: activeProviderObj.selectedModel,
             isConfigured: activeProviderObj.isConfigured,
-            conversationsHandled: 18 + repliesCount,
-            repliesGenerated: 42 + repliesCount,
+            conversationsHandled: isApiAuthEnabled() ? repliesCount : 18 + repliesCount,
+            repliesGenerated: isApiAuthEnabled() ? repliesCount : 42 + repliesCount,
             testsRun: testsCount
         };
     }

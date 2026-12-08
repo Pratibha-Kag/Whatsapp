@@ -6,6 +6,7 @@ import {
     Clock, Zap, Eye, Search, Filter, ShieldCheck, ArrowUpRight 
 } from 'lucide-react';
 import useWhatsAppSalesAgentStore from '../store/useWhatsAppSalesAgentStore';
+import { isApiAuthEnabled } from '../services/api';
 import ProviderConfigModal from '../components/whatsapp/sales-agent/ProviderConfigModal';
 import AgentSettingsModal from '../components/whatsapp/sales-agent/AgentSettingsModal';
 import ActivityDetailModal from '../components/whatsapp/sales-agent/ActivityDetailModal';
@@ -38,6 +39,7 @@ const SalesAgent = () => {
         getDashboardStats
     } = useWhatsAppSalesAgentStore();
 
+    const apiMode = isApiAuthEnabled();
     const [kbTitle, setKbTitle] = useState('');
     const [kbType, setKbType] = useState('FAQ');
     const [kbContent, setKbContent] = useState('');
@@ -122,11 +124,13 @@ const SalesAgent = () => {
                         <Sparkles className="w-5 h-5 text-[#8B5CF6] shrink-0" />
                         <span>Sales Agent</span>
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#8B5CF6]/20 text-[#8B5CF6] border border-[#8B5CF6]/30 shrink-0">
-                            AI Assistant • Simulated
+                            {apiMode ? 'AI Assistant • Global OpenAI' : 'AI Assistant • Simulated'}
                         </span>
                     </h1>
                     <p className="text-xs sm:text-[13px] text-slate-400 mt-1 leading-relaxed break-words">
-                        Configure your AI sales assistant powered by OpenAI ChatGPT or Moonshot Kimi.
+                        {apiMode
+                            ? 'Configure your AI sales assistant powered by the platform OpenAI engine and workspace knowledge base.'
+                            : 'Configure your AI sales assistant powered by OpenAI ChatGPT or Moonshot Kimi.'}
                     </p>
                 </div>
 
@@ -189,19 +193,25 @@ const SalesAgent = () => {
                     <p className="text-base font-bold text-emerald-400 my-1 flex items-center gap-1">
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Ready
                     </p>
-                    <span className="text-[11px] text-slate-500">Simulated sandbox active</span>
+                    <span className="text-[11px] text-slate-500">
+                        {apiMode ? 'Platform OpenAI connected' : 'Simulated sandbox active'}
+                    </span>
                 </div>
 
                 <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-w-0">
                     <span className="text-[10px] text-blue-400 uppercase font-semibold">Conversations</span>
                     <p className="text-base font-bold text-white my-1">{stats.conversationsHandled}</p>
-                    <span className="text-[11px] text-slate-500">Handled in demo session</span>
+                    <span className="text-[11px] text-slate-500">
+                        {apiMode ? 'AI interactions logged' : 'Handled in demo session'}
+                    </span>
                 </div>
 
                 <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] col-span-2 sm:col-span-1 min-w-0">
                     <span className="text-[10px] text-amber-400 uppercase font-semibold">AI Generated Replies</span>
                     <p className="text-base font-bold text-white my-1">{stats.repliesGenerated}</p>
-                    <span className="text-[11px] text-slate-500">Simulated responses</span>
+                    <span className="text-[11px] text-slate-500">
+                        {apiMode ? 'Live AI responses' : 'Simulated responses'}
+                    </span>
                 </div>
 
                 {/* Persona Name KPI card commented out per client scope cleanup:
@@ -218,27 +228,31 @@ const SalesAgent = () => {
             {/* AI Resilience, Monthly Spend Cap, Disclosures & Knowledge Base (AI-1..AI-5) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4">
                 <div className="lg:col-span-5 bg-[#16181D] border border-[#2D333B] rounded-2xl p-3.5 sm:p-4 space-y-3 min-w-0">
-                    <h3 className="text-xs font-black uppercase tracking-wider sm:tracking-widest text-white">Failover, Cap &amp; Disclosures (AI-1 / AI-5)</h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                        <label className="flex items-center gap-2.5 min-h-[42px] p-2.5 rounded-xl bg-[#111318] border border-[#2D333B] text-slate-200 cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={Boolean(config.autoFallbackEnabled)}
-                                onChange={(e) => updateConfig({ autoFallbackEnabled: e.target.checked })}
-                                className="accent-[#8B5CF6] shrink-0"
-                            />
-                            <span className="leading-snug">Auto-Failover (GPT ↔ Kimi)</span>
-                        </label>
-                        <label className="flex items-center gap-2.5 min-h-[42px] p-2.5 rounded-xl bg-[#111318] border border-[#2D333B] text-slate-200 cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={Boolean(config.simulateOutage)}
-                                onChange={(e) => updateConfig({ simulateOutage: e.target.checked })}
-                                className="accent-rose-500 shrink-0"
-                            />
-                            <span className="leading-snug">Simulate Primary Outage</span>
-                        </label>
-                    </div>
+                    <h3 className="text-xs font-black uppercase tracking-wider sm:tracking-widest text-white">
+                        {apiMode ? 'AI Spend Cap & Disclosures' : 'Failover, Cap & Disclosures (AI-1 / AI-5)'}
+                    </h3>
+                    {!apiMode && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                            <label className="flex items-center gap-2.5 min-h-[42px] p-2.5 rounded-xl bg-[#111318] border border-[#2D333B] text-slate-200 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(config.autoFallbackEnabled)}
+                                    onChange={(e) => updateConfig({ autoFallbackEnabled: e.target.checked })}
+                                    className="accent-[#8B5CF6] shrink-0"
+                                />
+                                <span className="leading-snug">Auto-Failover (GPT ↔ Kimi)</span>
+                            </label>
+                            <label className="flex items-center gap-2.5 min-h-[42px] p-2.5 rounded-xl bg-[#111318] border border-[#2D333B] text-slate-200 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(config.simulateOutage)}
+                                    onChange={(e) => updateConfig({ simulateOutage: e.target.checked })}
+                                    className="accent-rose-500 shrink-0"
+                                />
+                                <span className="leading-snug">Simulate Primary Outage</span>
+                            </label>
+                        </div>
+                    )}
                     <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 text-xs bg-[#111318] border border-[#2D333B] rounded-xl p-2.5">
                         <span className="text-slate-400 font-semibold">Monthly AI Spend Cap ($USD):</span>
                         <input
@@ -357,17 +371,19 @@ const SalesAgent = () => {
                         */}
                     </div>
 
-                    {/* AI Provider Selection Cards (ChatGPT & Kimi) */}
+                    {/* AI Provider Selection Cards */}
                     <div className="bg-[#1C1F26] border border-[#2D333B] rounded-2xl p-4 sm:p-5 space-y-3 min-w-0">
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                             <h3 className="font-bold text-sm text-white flex items-center gap-2">
                                 <Cpu className="w-4 h-4 text-purple-400 shrink-0" />
-                                <span>AI Provider Engine Selection</span>
+                                <span>{apiMode ? 'Global AI Provider Engine' : 'AI Provider Engine Selection'}</span>
                             </h3>
-                            <span className="text-[11px] text-slate-400">Click card to switch active reasoning model</span>
+                            <span className="text-[11px] text-slate-400">
+                                {apiMode ? 'Managed globally via Super Admin OpenAI key' : 'Click card to switch active reasoning model'}
+                            </span>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-3">
+                        <div className={`grid grid-cols-1 ${apiMode ? '' : 'sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2'} gap-3`}>
                             
                             {/* Provider Card 1: ChatGPT */}
                             <div 
@@ -419,55 +435,45 @@ const SalesAgent = () => {
                                 </div>
                             </div>
 
-                            {/* Provider Card 2: Kimi */}
-                            <div 
-                                onClick={() => selectProvider('kimi')}
-                                className={`p-3.5 sm:p-4 rounded-xl border text-left cursor-pointer transition-all flex flex-col justify-between min-w-0 ${
-                                    config.selectedProvider === 'kimi'
-                                        ? 'bg-[#111318] border-[#6366F1] shadow-lg shadow-[#6366F1]/10'
-                                        : 'bg-[#16181D] border-[#2D333B] hover:border-slate-600'
-                                }`}
-                            >
-                                <div>
-                                    <div className="flex items-start justify-between gap-2 mb-2">
-                                        <div className="flex items-center gap-2 min-w-0">
-                                            <div className="p-1.5 rounded-lg bg-[#6366F1]/10 text-[#6366F1] shrink-0">
-                                                <BrainCircuit className="w-4 h-4" />
+                            {/* Provider Card 2: Kimi (demo mode only) */}
+                            {!apiMode && (
+                                <div 
+                                    onClick={() => selectProvider('kimi')}
+                                    className={`p-3.5 sm:p-4 rounded-xl border text-left cursor-pointer transition-all flex flex-col justify-between min-w-0 ${
+                                        config.selectedProvider === 'kimi'
+                                            ? 'bg-[#111318] border-[#6366F1] shadow-lg shadow-[#6366F1]/10'
+                                            : 'bg-[#16181D] border-[#2D333B] hover:border-slate-600'
+                                    }`}
+                                >
+                                    <div>
+                                        <div className="flex items-start justify-between gap-2 mb-2">
+                                            <div className="flex items-center gap-2 min-w-0">
+                                                <div className="p-1.5 rounded-lg bg-[#6366F1]/10 text-[#6366F1] shrink-0">
+                                                    <BrainCircuit className="w-4 h-4" />
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <h4 className="text-xs font-bold text-white truncate">Moonshot Kimi</h4>
+                                                    <span className="text-[10px] text-slate-400 block truncate">Moonshot AI</span>
+                                                </div>
                                             </div>
-                                            <div className="min-w-0">
-                                                <h4 className="text-xs font-bold text-white truncate">Moonshot Kimi</h4>
-                                                <span className="text-[10px] text-slate-400 block truncate">Moonshot AI</span>
-                                            </div>
+                                            {config.selectedProvider === 'kimi' ? (
+                                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#6366F1]/20 text-[#6366F1] border border-[#6366F1]/30 flex items-center gap-1 shrink-0">
+                                                    <Check className="w-2.5 h-2.5" /> Active
+                                                </span>
+                                            ) : (
+                                                <span className="text-[10px] text-slate-500 shrink-0">Click to Select</span>
+                                            )}
                                         </div>
-                                        {config.selectedProvider === 'kimi' ? (
-                                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#6366F1]/20 text-[#6366F1] border border-[#6366F1]/30 flex items-center gap-1 shrink-0">
-                                                <Check className="w-2.5 h-2.5" /> Active
-                                            </span>
-                                        ) : (
-                                            <span className="text-[10px] text-slate-500 shrink-0">Click to Select</span>
-                                        )}
+                                        <p className="text-xs text-slate-400 leading-relaxed mb-3 break-words">
+                                            {providers.kimi.description}
+                                        </p>
                                     </div>
-                                    <p className="text-xs text-slate-400 leading-relaxed mb-3 break-words">
-                                        {providers.kimi.description}
-                                    </p>
-                                </div>
 
-                                <div className="pt-2 border-t border-[#2D333B] flex items-center justify-between gap-2 text-[11px] min-w-0">
-                                    <span className="font-mono text-xs text-[#6366F1] truncate">{providers.kimi.selectedModel}</span>
-                                    {/* Duplicate Test Ping button commented out (Test Connection already exists in header)
-                                    <button
-                                        type="button"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleTestConnection('kimi');
-                                        }}
-                                        className="text-[10px] text-slate-300 hover:text-white underline"
-                                    >
-                                        Test Ping
-                                    </button>
-                                    */}
+                                    <div className="pt-2 border-t border-[#2D333B] flex items-center justify-between gap-2 text-[11px] min-w-0">
+                                        <span className="font-mono text-xs text-[#6366F1] truncate">{providers.kimi.selectedModel}</span>
+                                    </div>
                                 </div>
-                            </div>
+                            )}
 
                         </div>
                     </div>
@@ -482,21 +488,22 @@ const SalesAgent = () => {
                                 </h3>
                                 <p className="text-[11px] text-slate-400">Safety guardrails, business tool execution, and human handover controls.</p>
                             </div>
-                            {/* Hardcoded evaluation statistic commented out per client scope cleanup:
-                            <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                                Evaluation Pass: 92% (Target: 90%+)
-                            </span>
-                            */}
                         </div>
 
-                        {/* Fallback on Outage */}
+                        {/* Modular Provider Architecture */}
                         <div className="bg-[#111318] p-3.5 rounded-xl border border-[#2D333B] space-y-2 text-xs">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="font-bold text-slate-200">Provider-Neutral Layer & Fallback</span>
-                                <span className="text-[10px] text-sky-400 font-semibold">OpenAI &amp; Moonshot Kimi</span>
+                                <span className="font-bold text-slate-200">
+                                    {apiMode ? 'Modular AI Provider Architecture' : 'Provider-Neutral Layer & Fallback'}
+                                </span>
+                                <span className="text-[10px] text-sky-400 font-semibold">
+                                    {apiMode ? 'OpenAI Active • Gemini / Claude Ready' : 'OpenAI & Moonshot Kimi'}
+                                </span>
                             </div>
                             <p className="text-[11px] text-slate-400">
-                                Automatically switches between configured OpenAI and Moonshot Kimi models per customer workspace on provider outage.
+                                {apiMode
+                                    ? 'Runs on the platform OpenAI provider with a modular interface ready for future Gemini or Claude adapters.'
+                                    : 'Automatically switches between configured OpenAI and Moonshot Kimi models per customer workspace on provider outage.'}
                             </p>
                         </div>
 
@@ -525,7 +532,7 @@ const SalesAgent = () => {
                                 </div>
                                 <div className="bg-[#1C1F26] p-2 rounded-lg border border-[#2D333B] flex items-center gap-1.5 text-amber-300">
                                     <CheckCircle2 size={13} />
-                                    <span>Show Dues & Fees</span>
+                                    <span>{apiMode ? 'Payment & Invoice Status' : 'Show Dues & Fees'}</span>
                                 </div>
                                 <div className="bg-[#1C1F26] p-2 rounded-lg border border-[#2D333B] flex items-center gap-1.5 text-sky-300">
                                     <CheckCircle2 size={13} />
@@ -550,24 +557,18 @@ const SalesAgent = () => {
                         <div className="bg-[#111318] p-3 sm:p-3.5 rounded-xl border border-[#2D333B] space-y-2 text-xs">
                             <div className="flex items-center justify-between gap-2">
                                 <span className="font-bold text-[12.5px] sm:text-xs text-slate-200 leading-snug min-w-0">Usage Limits &amp; Monthly Cap</span>
-                                <span className="hidden sm:inline text-[10px] text-purple-300 font-semibold shrink-0">Per-Chat Token Tracking (Demo)</span>
-                                <span className="sm:hidden text-[10px] font-semibold text-purple-300 bg-purple-500/10 border border-purple-500/25 px-2 py-0.5 rounded-md whitespace-nowrap shrink-0">Demo</span>
+                                <span className="hidden sm:inline text-[10px] text-purple-300 font-semibold shrink-0">
+                                    {apiMode ? 'Workspace Spend Control' : 'Per-Chat Token Tracking (Demo)'}
+                                </span>
+                                {!apiMode && (
+                                    <span className="sm:hidden text-[10px] font-semibold text-purple-300 bg-purple-500/10 border border-purple-500/25 px-2 py-0.5 rounded-md whitespace-nowrap shrink-0">Demo</span>
+                                )}
                             </div>
-                            {/* Mobile Compact Budget Rows (no divider) */}
-                            <div className="sm:hidden space-y-1.5 text-[11.5px]">
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="text-slate-400">Monthly Budget Cap</span>
-                                    <strong className="text-white font-bold tabular-nums shrink-0">$100.00</strong>
-                                </div>
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="text-slate-400">Consumed (Demo)</span>
-                                    <span className="text-emerald-400 font-semibold tabular-nums shrink-0">$14.28 (14.3%)</span>
-                                </div>
-                            </div>
-                            {/* Desktop Budget Row */}
-                            <div className="hidden sm:flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 pt-1 border-t border-[#2D333B]/60">
-                                <span>Monthly Budget Cap: <strong className="text-white">$100.00</strong></span>
-                                <span className="text-emerald-400">Consumed (Demo): $14.28 (14.3%)</span>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 pt-1 border-t border-[#2D333B]/60">
+                                <span>Monthly Budget Cap: <strong className="text-white">${Number(config.monthlySpendCapUsd ?? 250).toFixed(2)}</strong></span>
+                                <span className="text-emerald-400">
+                                    {apiMode ? `Auto-replies logged: ${stats.repliesGenerated}` : 'Consumed (Demo): $14.28 (14.3%)'}
+                                </span>
                             </div>
                         </div>
                     </div>
@@ -595,41 +596,44 @@ const SalesAgent = () => {
                                         <span className="capitalize">{config.messageFormat?.maxLength || 'detailed'}</span> · Emojis: {config.messageFormat?.includeEmoji ? 'Yes' : 'No'} · Link: {config.messageFormat?.includeDemoLink ? 'Yes' : 'No'}
                                     </span>
                                     <span className="hidden sm:block text-xs text-slate-400 mt-0.5 leading-relaxed break-words">
-                                        Length: {config.messageFormat?.maxLength || 'detailed'} • Emojis: {config.messageFormat?.includeEmoji ? 'Yes' : 'No'} • Demo Link: {config.messageFormat?.includeDemoLink ? 'Yes' : 'No'}
+                                        Length: {config.messageFormat?.maxLength || 'detailed'} • Emojis: {config.messageFormat?.includeEmoji ? 'Yes' : 'No'}
+                                        {!apiMode ? ` • Demo Link: ${config.messageFormat?.includeDemoLink ? 'Yes' : 'No'}` : ''}
                                     </span>
                                 </div>
                             </div>
                             <ChevronRight size={17} className="text-slate-500 group-hover:text-slate-300 shrink-0" />
                         </button>
 
-                        {/* 2. Image Recognition (Simulated Capability) */}
-                        <button 
-                            type="button"
-                            onClick={() => openConfigModal('imageRecognition')}
-                            className="w-full bg-[#1C1F26] border border-[#2D333B] hover:border-[#4B5563] transition-colors rounded-2xl p-3 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3 group text-left min-w-0"
-                        >
-                            <div className="flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
-                                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#111318] border border-[#2D333B] text-amber-400 flex items-center justify-center shrink-0">
-                                    <ImageIcon className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                                        <span className="font-bold text-[13px] sm:text-[14px] text-white leading-snug break-words">Image Recognition</span>
-                                        <span className="px-2 py-0.5 rounded-md text-[10px] sm:text-[9px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30 whitespace-nowrap shrink-0 leading-none">
-                                            <span className="sm:hidden">Simulation</span>
-                                            <span className="hidden sm:inline">Simulated / Sandbox</span>
+                        {/* 2. Image Recognition (demo mode only) */}
+                        {!apiMode && (
+                            <button 
+                                type="button"
+                                onClick={() => openConfigModal('imageRecognition')}
+                                className="w-full bg-[#1C1F26] border border-[#2D333B] hover:border-[#4B5563] transition-colors rounded-2xl p-3 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3 group text-left min-w-0"
+                            >
+                                <div className="flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
+                                    <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#111318] border border-[#2D333B] text-amber-400 flex items-center justify-center shrink-0">
+                                        <ImageIcon className="w-[17px] h-[17px] sm:w-[18px] sm:h-[18px]" />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                                            <span className="font-bold text-[13px] sm:text-[14px] text-white leading-snug break-words">Image Recognition</span>
+                                            <span className="px-2 py-0.5 rounded-md text-[10px] sm:text-[9px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30 whitespace-nowrap shrink-0 leading-none">
+                                                <span className="sm:hidden">Simulation</span>
+                                                <span className="hidden sm:inline">Simulated / Sandbox</span>
+                                            </span>
+                                        </div>
+                                        <span className="sm:hidden text-[11.5px] text-slate-400 block mt-0.5 leading-snug truncate">
+                                            OCR &amp; screenshot analysis
+                                        </span>
+                                        <span className="hidden sm:block text-xs text-slate-400 mt-0.5 leading-relaxed break-words">
+                                            Visual document OCR &amp; screenshot reasoning (Requires client cloud quota)
                                         </span>
                                     </div>
-                                    <span className="sm:hidden text-[11.5px] text-slate-400 block mt-0.5 leading-snug truncate">
-                                        OCR &amp; screenshot analysis
-                                    </span>
-                                    <span className="hidden sm:block text-xs text-slate-400 mt-0.5 leading-relaxed break-words">
-                                        Visual document OCR &amp; screenshot reasoning (Requires client cloud quota)
-                                    </span>
                                 </div>
-                            </div>
-                            <ChevronRight size={17} className="text-slate-500 group-hover:text-slate-300 shrink-0" />
-                        </button>
+                                <ChevronRight size={17} className="text-slate-500 group-hover:text-slate-300 shrink-0" />
+                            </button>
+                        )}
 
                         {/* 3. Business Information */}
                         <button 
@@ -645,10 +649,10 @@ const SalesAgent = () => {
                                     <span className="font-bold text-[13px] sm:text-[14px] text-white block leading-snug break-words">Business Information &amp; Hours</span>
                                     <div className="sm:hidden flex flex-col gap-0.5 mt-0.5 text-[11.5px] text-slate-400 leading-snug min-w-0">
                                         <span className="truncate">{config.businessInfo?.workingHours}</span>
-                                        <span className="truncate">{config.businessInfo?.supportEmail}</span>
+                                        <span className="truncate">{config.businessInfo?.supportEmail || 'Configure support email'}</span>
                                     </div>
                                     <span className="hidden sm:block text-xs text-slate-400 mt-0.5 leading-relaxed break-words [overflow-wrap:anywhere]">
-                                        {config.businessInfo?.workingHours} • {config.businessInfo?.supportEmail}
+                                        {config.businessInfo?.workingHours} • {config.businessInfo?.supportEmail || 'Configure support email'}
                                     </span>
                                 </div>
                             </div>
@@ -696,7 +700,7 @@ const SalesAgent = () => {
                                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" title="Online" />
                                 </h3>
                                 <span className="sm:hidden text-[11px] text-slate-400 block truncate mt-0.5">
-                                    {activeProvider.name} · Simulated Preview
+                                    {activeProvider.name} · {apiMode ? 'Live Test' : 'Simulated Preview'}
                                 </span>
                                 <span className="hidden sm:block text-[11px] text-slate-400 font-mono truncate">
                                     {activeProvider.name} • {activeProvider.selectedModel}
@@ -719,7 +723,11 @@ const SalesAgent = () => {
                         <div className="p-2.5 sm:px-4 bg-amber-500/10 border-b border-amber-500/30 text-amber-300 text-xs flex flex-wrap items-center justify-between gap-2">
                             <span className="flex items-center gap-1.5 font-medium min-w-0">
                                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                                <span className="break-words">AI Agent is currently disabled. Enable agent to resume automated simulated responses.</span>
+                                <span className="break-words">
+                                    {apiMode
+                                        ? 'AI Agent is currently disabled. Enable agent to resume automated WhatsApp AI replies.'
+                                        : 'AI Agent is currently disabled. Enable agent to resume automated simulated responses.'}
+                                </span>
                             </span>
                             <button
                                 type="button"
