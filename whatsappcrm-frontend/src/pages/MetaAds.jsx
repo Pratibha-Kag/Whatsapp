@@ -77,7 +77,10 @@ const INITIAL_CAMPAIGNS = [
 ];
 
 const MetaAds = () => {
-    const { role, user, selectedAccount, metaAdsByCustomer, fetchMetaAds, updateMetaAdsWorkspace } = useAppStore();
+    const { role, user, selectedAccount, metaAdsByCustomer, leadSources, fetchMetaAds, updateMetaAdsWorkspace } = useAppStore();
+    const apiMode = isApiAuthEnabled();
+    const googleAdsSource = (leadSources || []).find((s) => s.id === 'google_ads');
+    const metaAdsSource = (leadSources || []).find((s) => s.id === 'meta_ads');
     const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, 'cust-001', user);
     const [loadingMetaAds, setLoadingMetaAds] = useState(false);
     const [metaAdsError, setMetaAdsError] = useState(null);
@@ -242,14 +245,30 @@ const MetaAds = () => {
                         <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
                                 <span className="font-bold text-sm text-white">Meta Ads Manager</span>
-                                <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 shrink-0">
-                                    OAuth Connected (Simulated)
+                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded border shrink-0 ${
+                                    apiMode
+                                        ? (workspaceAds.connected || metaAdsSource?.connected
+                                            ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+                                            : 'text-amber-400 bg-amber-500/10 border-amber-500/20')
+                                        : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+                                }`}>
+                                    {apiMode
+                                        ? (workspaceAds.connected || metaAdsSource?.connected ? 'Connected' : 'Not Configured')
+                                        : 'OAuth Connected (Simulated)'}
                                 </span>
                             </div>
-                            <p className="text-xs text-slate-400 mt-0.5 leading-relaxed break-words">Account: Apex Digital HQ (act_491823901) • Meta Instant Forms</p>
+                            <p className="text-xs text-slate-400 mt-0.5 leading-relaxed break-words">
+                                {apiMode
+                                    ? (workspaceAds.adAccountId
+                                        ? `Account: ${workspaceAds.pageName || 'Meta Ads'} (${workspaceAds.adAccountId})`
+                                        : 'Configure Meta Lead Ads Page ID & Token in Lead Sources')
+                                    : 'Account: Apex Digital HQ (act_491823901) • Meta Instant Forms'}
+                            </p>
                         </div>
                     </div>
-                    <span className="text-xs text-slate-500 hidden sm:inline shrink-0">Synced 2m ago</span>
+                    <span className="text-xs text-slate-500 hidden sm:inline shrink-0">
+                        {apiMode ? (metaAdsSource?.lastSync || 'Not synced') : 'Synced 2m ago'}
+                    </span>
                 </div>
 
                 {/* Google Ads Account */}
@@ -261,14 +280,28 @@ const MetaAds = () => {
                         <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
                                 <span className="font-bold text-sm text-white">Google Ads Manager</span>
-                                <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 shrink-0">
-                                    OAuth Connected (Simulated)
+                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded border shrink-0 ${
+                                    apiMode
+                                        ? (googleAdsSource?.connected
+                                            ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+                                            : 'text-amber-400 bg-amber-500/10 border-amber-500/20')
+                                        : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+                                }`}>
+                                    {apiMode
+                                        ? (googleAdsSource?.connected ? 'Connected' : 'Not Configured')
+                                        : 'OAuth Connected (Simulated)'}
                                 </span>
                             </div>
-                            <p className="text-xs text-slate-400 mt-0.5 leading-relaxed break-words">Customer CID: 481-902-1823 • Real-time Lead Forms</p>
+                            <p className="text-xs text-slate-400 mt-0.5 leading-relaxed break-words">
+                                {apiMode
+                                    ? 'Configure Google Ads Webhook Key & Endpoint in Lead Sources'
+                                    : 'Customer CID: 481-902-1823 • Real-time Lead Forms'}
+                            </p>
                         </div>
                     </div>
-                    <span className="text-xs text-slate-500 hidden sm:inline shrink-0">Synced 2m ago</span>
+                    <span className="text-xs text-slate-500 hidden sm:inline shrink-0">
+                        {apiMode ? (googleAdsSource?.lastSync || 'Not synced') : 'Synced 2m ago'}
+                    </span>
                 </div>
             </div>
 

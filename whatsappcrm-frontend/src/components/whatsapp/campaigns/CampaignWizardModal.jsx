@@ -12,6 +12,7 @@ import WhatsAppTemplateSelector from '../templates/WhatsAppTemplateSelector';
 import WhatsAppTemplatePreview from '../templates/WhatsAppTemplatePreview';
 import CsvCustomerImporter from './CsvCustomerImporter';
 import useAppStore from '../../../store/useStore';
+import { isApiAuthEnabled } from '../../../services/api';
 import { toast } from '../../ui/Toast';
 
 const TIMEZONE_OPTIONS = [
@@ -36,7 +37,8 @@ const CampaignWizardModal = () => {
     const { templates } = useWhatsAppTemplateStore();
     const { messagePricing } = useAppStore();
 
-    // Wizard Step: 1 = Details, 2 = Audience, 3 = Template & Mapping, 4 = Schedule, 5 = Review
+    // Wizard Step: 1 = Name & Audience, 2 = Template & Mapping, 3 = Schedule & Launch
+    const apiMode = isApiAuthEnabled();
     const [currentStep, setCurrentStep] = useState(1);
 
     // Form State
@@ -184,7 +186,7 @@ const CampaignWizardModal = () => {
 
     if (!isWizardOpen) return null;
 
-    // Step Validation
+    // Step Validation (3-Step Flow)
     const validateStep = (step) => {
         const newErrors = {};
 
@@ -192,15 +194,13 @@ const CampaignWizardModal = () => {
             if (!name.trim()) {
                 newErrors.name = 'Campaign name is required.';
             }
-        } else if (step === 2) {
             if (selectedRecipients.length === 0) {
                 newErrors.audience = 'Please select or import at least 1 valid recipient.';
             }
-        } else if (step === 3) {
+        } else if (step === 2) {
             if (!selectedTemplateId) {
                 newErrors.template = 'Please select an approved WhatsApp template.';
             } else {
-                // Check if custom variable values are filled
                 templateVariableKeys.forEach(key => {
                     const m = variableMappings[key];
                     if (m?.source === 'custom' && !m.customValue?.trim()) {
@@ -208,7 +208,7 @@ const CampaignWizardModal = () => {
                     }
                 });
             }
-        } else if (step === 4) {
+        } else if (step === 3) {
             if (scheduleType === 'SCHEDULED') {
                 if (!scheduledDate) {
                     newErrors.scheduledDate = 'Please choose a schedule date.';
@@ -225,7 +225,7 @@ const CampaignWizardModal = () => {
 
     const handleNext = () => {
         if (validateStep(currentStep)) {
-            setCurrentStep(prev => Math.min(prev + 1, 5));
+            setCurrentStep(prev => Math.min(prev + 1, 3));
         }
     };
 
@@ -326,7 +326,7 @@ const CampaignWizardModal = () => {
                             <span className="truncate">{editingCampaign ? 'Edit WhatsApp Campaign' : 'Create New WhatsApp Campaign'}</span>
                         </h2>
                         <p className="text-xs text-slate-400 mt-0.5 leading-snug">
-                            Five-step wizard: Details &bull; Audience &bull; Template &bull; Schedule &bull; Review
+                            3 simple steps: Name &amp; Audience &bull; Select Template &bull; Schedule &amp; Launch
                         </p>
                     </div>
                     <button
@@ -341,13 +341,11 @@ const CampaignWizardModal = () => {
 
                 {/* Step Navigation Pill Stepper */}
                 <div className="px-4 py-2.5 sm:px-6 sm:py-3 bg-[#16181D] border-b border-[#2D333B] overflow-x-auto overscroll-x-contain shrink-0">
-                    <div className="flex items-center justify-between gap-2 min-w-max sm:min-w-[550px]">
+                    <div className="flex items-center justify-between gap-2 min-w-max sm:min-w-[460px]">
                         {[
-                            { num: 1, label: 'Details' },
-                            { num: 2, label: 'Audience' },
-                            { num: 3, label: 'Template & Mapping' },
-                            { num: 4, label: 'Schedule' },
-                            { num: 5, label: 'Review & Launch' }
+                            { num: 1, label: 'Name & Audience' },
+                            { num: 2, label: 'Select Template' },
+                            { num: 3, label: 'Schedule & Launch' }
                         ].map((step, idx) => {
                             const isDone = currentStep > step.num;
                             const isActive = currentStep === step.num;
@@ -378,8 +376,8 @@ const CampaignWizardModal = () => {
                                         </div>
                                         <span>{step.label}</span>
                                     </button>
-                                    {idx < 4 && (
-                                        <div className={`h-[2px] w-6 sm:w-auto sm:flex-1 sm:mx-3 shrink-0 ${
+                                    {idx < 2 && (
+                                        <div className={`h-[2px] w-8 sm:w-auto sm:flex-1 sm:mx-4 shrink-0 ${
                                             currentStep > idx + 1 ? 'bg-emerald-500/40' : 'bg-[#2D333B]'
                                         }`} />
                                     )}
@@ -391,138 +389,35 @@ const CampaignWizardModal = () => {
 
                 {/* Body Content by Step */}
                 <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain space-y-5 sm:space-y-6 flex-1 min-h-0">
-                    {/* STEP 1: Campaign Details */}
+                    {/* STEP 1: Campaign Name & Target Audience */}
                     {currentStep === 1 && (
-                        <div className="space-y-4 sm:space-y-5 max-w-2xl mx-auto py-1 sm:py-2">
-                            <div>
-                                <h3 className="text-sm font-bold text-white mb-1">Step 1: Campaign Identification</h3>
-                                <p className="text-xs text-slate-400 leading-relaxed">Give your broadcast a clear name, choose channels, and select the campaign category.</p>
-                            </div>
-
-                            {/* Omnichannel Channel Selector (WA-4 & TG-3) */}
-                            <div>
-                                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                                    Broadcast Channel
-                                </label>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
-                                    <div className="min-h-[46px] p-3 bg-[#111318] border border-emerald-500/40 rounded-xl flex items-center justify-between gap-2 cursor-pointer">
-                                        <div className="flex items-center gap-2 min-w-0">
-                                            <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0"></div>
-                                            <span className="text-xs font-bold text-white truncate">WhatsApp (Cloud API)</span>
-                                        </div>
-                                        <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded font-bold shrink-0">Primary</span>
-                                    </div>
-                                    <div className="min-h-[46px] p-3 bg-[#111318] border border-sky-500/30 rounded-xl flex items-center justify-between gap-2 cursor-pointer opacity-90 hover:opacity-100">
-                                        <div className="flex items-center gap-2 min-w-0">
-                                            <div className="w-2.5 h-2.5 rounded-full bg-sky-400 shrink-0"></div>
-                                            <span className="text-xs font-bold text-white truncate">Telegram (Bot API)</span>
-                                        </div>
-                                        <span className="text-[10px] text-sky-400 bg-sky-500/10 px-2 py-0.5 rounded font-bold shrink-0">Channel</span>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Campaign Name */}
-                            <div>
-                                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                                    Campaign Name <span className="text-rose-400">*</span>
-                                </label>
-                                <input
-                                    type="text"
-                                    value={name}
-                                    onChange={(e) => {
-                                        setName(e.target.value);
-                                        if (errors.name) setErrors(prev => ({ ...prev, name: null }));
-                                    }}
-                                    placeholder="e.g. Q4 Omnichannel Product Launch & Customer Broadcast"
-                                    className={`w-full min-h-[44px] sm:min-h-0 bg-[#1C1F26] border rounded-xl px-3.5 sm:px-4 py-2.5 text-sm sm:text-xs text-white placeholder-slate-500 outline-none transition-all ${
-                                        errors.name ? 'border-rose-500 ring-1 ring-rose-500/30' : 'border-[#2D333B] focus:border-[#8B5CF6]'
-                                    }`}
-                                />
-                                {errors.name && (
-                                    <p className="text-rose-400 text-[11px] mt-1 flex items-center gap-1">
-                                        <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {errors.name}
-                                    </p>
-                                )}
-                            </div>
-
-                            {/* Description */}
-                            <div>
-                                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                                    Description / Internal Notes <span className="text-slate-500">(Optional)</span>
-                                </label>
-                                <textarea
-                                    value={description}
-                                    onChange={(e) => setDescription(e.target.value)}
-                                    rows={3}
-                                    placeholder="Provide context on campaign objective, intended audience, or business milestones..."
-                                    className="w-full bg-[#1C1F26] border border-[#2D333B] focus:border-[#8B5CF6] rounded-xl px-3.5 sm:px-4 py-2.5 sm:py-2 text-sm sm:text-xs text-white placeholder-slate-500 outline-none transition-all resize-none"
-                                />
-                            </div>
-
-                            {/* Campaign Type: Manual vs Bulk */}
-                            <div>
-                                <label className="block text-xs font-semibold text-slate-300 mb-2">
-                                    Campaign Type
-                                </label>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                    <div
-                                        onClick={() => setType('Bulk')}
-                                        className={`p-4 rounded-xl border cursor-pointer transition-all ${
-                                            type === 'Bulk'
-                                                ? 'bg-[#8B5CF6]/10 border-[#8B5CF6] ring-1 ring-[#8B5CF6]/30'
-                                                : 'bg-[#1C1F26] border-[#2D333B] hover:border-slate-600'
-                                        }`}
-                                    >
-                                        <div className="flex items-center justify-between mb-1.5">
-                                            <span className="text-xs font-bold text-white flex items-center gap-2">
-                                                <Layers className="w-4 h-4 text-[#8B5CF6]" />
-                                                Bulk Campaign
-                                            </span>
-                                            {type === 'Bulk' && <CheckCircle2 className="w-4 h-4 text-[#8B5CF6]" />}
-                                        </div>
-                                        <p className="text-[11px] text-slate-400">
-                                            High volume broadcast sent to entire customer segments, CSV imports, or scholarship inquiries.
-                                        </p>
-                                    </div>
-
-                                    <div
-                                        onClick={() => setType('Manual')}
-                                        className={`p-4 rounded-xl border cursor-pointer transition-all ${
-                                            type === 'Manual'
-                                                ? 'bg-[#8B5CF6]/10 border-[#8B5CF6] ring-1 ring-[#8B5CF6]/30'
-                                                : 'bg-[#1C1F26] border-[#2D333B] hover:border-slate-600'
-                                        }`}
-                                    >
-                                        <div className="flex items-center justify-between mb-1.5">
-                                            <span className="text-xs font-bold text-white flex items-center gap-2">
-                                                <Users className="w-4 h-4 text-[#8B5CF6]" />
-                                                Manual Targeted Campaign
-                                            </span>
-                                            {type === 'Manual' && <CheckCircle2 className="w-4 h-4 text-[#8B5CF6]" />}
-                                        </div>
-                                        <p className="text-[11px] text-slate-400">
-                                            Curated 1-on-1 counseling list, VIP candidate outreach, or urgent follow-ups.
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* STEP 2: Audience Selection */}
-                    {currentStep === 2 && (
                         <div className="space-y-5">
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#2D333B] pb-3">
-                                <div>
-                                    <h3 className="text-sm font-bold text-white mb-0.5">Step 2: Choose Target Audience</h3>
-                                    <p className="text-xs text-slate-400">
-                                        Select from CRM contact groups, import from CSV/Excel, or enter manual numbers.
-                                    </p>
+                            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                                <div className="flex-1">
+                                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                                        Campaign Name <span className="text-rose-400">*</span>
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={name}
+                                        onChange={(e) => {
+                                            setName(e.target.value);
+                                            if (errors.name) setErrors(prev => ({ ...prev, name: null }));
+                                        }}
+                                        placeholder="e.g. Festive Offer, Appointment Follow-up, Weekend Broadcast"
+                                        className={`w-full min-h-[42px] bg-[#1C1F26] border rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-500 outline-none transition-all ${
+                                            errors.name ? 'border-rose-500 ring-1 ring-rose-500/30' : 'border-[#2D333B] focus:border-[#8B5CF6]'
+                                        }`}
+                                    />
+                                    {errors.name && (
+                                        <p className="text-rose-400 text-[11px] mt-1 flex items-center gap-1">
+                                            <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {errors.name}
+                                        </p>
+                                    )}
                                 </div>
-                                <div className="flex items-center gap-2 bg-[#1C1F26] px-3 py-1.5 rounded-xl border border-[#2D333B] text-xs">
+                                <div className="flex items-center gap-2 bg-[#1C1F26] px-3.5 py-2.5 rounded-xl border border-[#2D333B] text-xs shrink-0">
                                     <Users className="w-4 h-4 text-[#8B5CF6]" />
-                                    <span>Selected Recipients: <strong className="text-white">{selectedRecipients.length}</strong></span>
+                                    <span>Recipients: <strong className="text-white">{selectedRecipients.length}</strong></span>
                                 </div>
                             </div>
 
@@ -537,8 +432,8 @@ const CampaignWizardModal = () => {
                                             : 'bg-[#1C1F26] border-[#2D333B] text-slate-400 hover:text-white'
                                     }`}
                                 >
-                                    <p className="text-xs font-bold">1. CRM Contact Groups</p>
-                                    <p className="text-[11px] text-slate-400 mt-0.5">Select existing tagged customer segments</p>
+                                    <p className="text-xs font-bold">1. CRM Contacts</p>
+                                    <p className="text-[11px] text-slate-400 mt-0.5">Select saved contact segments</p>
                                 </button>
 
                                 <button
@@ -551,7 +446,7 @@ const CampaignWizardModal = () => {
                                     }`}
                                 >
                                     <p className="text-xs font-bold">2. Excel / CSV Import</p>
-                                    <p className="text-[11px] text-slate-400 mt-0.5">Upload .csv or .xlsx with DOB validation</p>
+                                    <p className="text-[11px] text-slate-400 mt-0.5">Upload .csv or .xlsx contact list</p>
                                 </button>
 
                                 <button
@@ -563,14 +458,14 @@ const CampaignWizardModal = () => {
                                             : 'bg-[#1C1F26] border-[#2D333B] text-slate-400 hover:text-white'
                                     }`}
                                 >
-                                    <p className="text-xs font-bold">3. Manual Entry</p>
-                                    <p className="text-[11px] text-slate-400 mt-0.5">Type or paste names and phone numbers</p>
+                                    <p className="text-xs font-bold">3. Manual Numbers</p>
+                                    <p className="text-[11px] text-slate-400 mt-0.5">Paste names and WhatsApp numbers</p>
                                 </button>
                             </div>
 
                             {/* Source Content Area */}
                             {audienceSource === 'CRM_GROUP' && (
-                                <div className="bg-[#111318] p-5 rounded-2xl border border-[#2D333B] space-y-4">
+                                <div className="bg-[#111318] p-4 rounded-2xl border border-[#2D333B] space-y-3">
                                     <label className="block text-xs font-semibold text-slate-300">
                                         Choose Group / Category
                                     </label>
@@ -605,7 +500,7 @@ const CampaignWizardModal = () => {
 
                             {audienceSource === 'CSV_IMPORT' && (
                                 <CsvCustomerImporter
-                                    onImportSuccess={(validList, count) => {
+                                    onImportSuccess={(validList) => {
                                         setImportedRecipients(validList);
                                         if (errors.audience) setErrors(prev => ({ ...prev, audience: null }));
                                     }}
@@ -613,7 +508,7 @@ const CampaignWizardModal = () => {
                             )}
 
                             {audienceSource === 'MANUAL' && (
-                                <div className="bg-[#111318] p-5 rounded-2xl border border-[#2D333B] space-y-3">
+                                <div className="bg-[#111318] p-4 rounded-2xl border border-[#2D333B] space-y-3">
                                     <div>
                                         <label className="block text-xs font-semibold text-slate-300 mb-1">
                                             Enter Contacts (One per line: Name, Phone)
@@ -625,18 +520,17 @@ const CampaignWizardModal = () => {
                                     <textarea
                                         value={manualInput}
                                         onChange={(e) => setManualInput(e.target.value)}
-                                        rows={6}
-                                        placeholder="Aarav Patel, +91 98765 43210&#10;Fatima Al-Zahra, +971 50 123 4567&#10;Carlos Mendoza, +1 (555) 234-5678"
+                                        rows={5}
+                                        placeholder="Aarav Patel, +91 98765 43210&#10;Rohan Verma, +91 98111 22334"
                                         className="w-full bg-[#1C1F26] border border-[#2D333B] focus:border-[#8B5CF6] rounded-xl p-3 text-xs text-white placeholder-slate-600 outline-none font-mono"
                                     />
                                 </div>
                             )}
 
-                            {/* Recipient Preview Chips */}
                             {selectedRecipients.length > 0 && (
-                                <div className="p-4 bg-[#111318] rounded-xl border border-[#2D333B] space-y-2">
+                                <div className="p-3.5 bg-[#111318] rounded-xl border border-[#2D333B] space-y-2">
                                     <div className="flex items-center justify-between text-xs">
-                                        <span className="font-semibold text-slate-300">Audience Sample ({selectedRecipients.length} total)</span>
+                                        <span className="font-semibold text-slate-300">Selected Audience ({selectedRecipients.length} total)</span>
                                         <span className="text-slate-500 text-[11px]">First 6 shown</span>
                                     </div>
                                     <div className="flex flex-wrap gap-2">
@@ -663,13 +557,13 @@ const CampaignWizardModal = () => {
                         </div>
                     )}
 
-                    {/* STEP 3: Template Selection & Variable Mapping */}
-                    {currentStep === 3 && (
+                    {/* STEP 2: Template Selection & Variable Mapping */}
+                    {currentStep === 2 && (
                         <div className="space-y-6">
                             <div>
-                                <h3 className="text-sm font-bold text-white mb-0.5">Step 3: Select Template &amp; Map Variables</h3>
+                                <h3 className="text-sm font-bold text-white mb-0.5">Step 2: Select Approved Meta Template &amp; Variables</h3>
                                 <p className="text-xs text-slate-400">
-                                    Select an approved WhatsApp template and map dynamic variables to customer attributes or custom fallback text.
+                                    Pick a Meta-approved template and map dynamic placeholders to contact fields.
                                 </p>
                             </div>
 
@@ -845,105 +739,95 @@ const CampaignWizardModal = () => {
                         </div>
                     )}
 
-                    {/* STEP 4: Schedule */}
-                    {currentStep === 4 && (
-                        <div className="space-y-6 max-w-2xl mx-auto py-2">
+                    {/* STEP 3: Schedule, Review & Launch */}
+                    {currentStep === 3 && (
+                        <div className="space-y-5">
                             <div>
-                                <h3 className="text-sm font-bold text-white mb-0.5">Step 4: Delivery Timing &amp; Scheduling</h3>
-                                <p className="text-xs text-slate-400">Choose whether to broadcast right away or schedule for a specific date and time.</p>
+                                <h3 className="text-sm font-bold text-white mb-0.5">Step 3: Schedule &amp; Launch</h3>
+                                <p className="text-xs text-slate-400">
+                                    Choose when to send, verify recipients &amp; cost, and launch your campaign.
+                                </p>
                             </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                                 <div
                                     onClick={() => setScheduleType('IMMEDIATE')}
-                                    className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                                    className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
                                         scheduleType === 'IMMEDIATE'
                                             ? 'bg-[#8B5CF6]/15 border-[#8B5CF6] ring-1 ring-[#8B5CF6]/30'
                                             : 'bg-[#1C1F26] border-[#2D333B] hover:border-slate-600'
                                     }`}
                                 >
-                                    <div className="flex items-center justify-between mb-2">
+                                    <div className="flex items-center justify-between mb-1">
                                         <span className="text-xs font-bold text-white flex items-center gap-2">
                                             <Send className="w-4 h-4 text-[#8B5CF6]" />
-                                            Send Immediately (Send Now)
+                                            Send Now
                                         </span>
                                         {scheduleType === 'IMMEDIATE' && <CheckCircle2 className="w-4 h-4 text-[#8B5CF6]" />}
                                     </div>
-                                    <p className="text-[11px] text-slate-400">
-                                        Campaign starts running right after confirmation. Delivery simulation triggers sequentially.
-                                    </p>
+                                    <p className="text-[11px] text-slate-400">Start dispatching messages immediately.</p>
                                 </div>
 
                                 <div
                                     onClick={() => setScheduleType('SCHEDULED')}
-                                    className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                                    className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
                                         scheduleType === 'SCHEDULED'
                                             ? 'bg-[#8B5CF6]/15 border-[#8B5CF6] ring-1 ring-[#8B5CF6]/30'
                                             : 'bg-[#1C1F26] border-[#2D333B] hover:border-slate-600'
                                     }`}
                                 >
-                                    <div className="flex items-center justify-between mb-2">
+                                    <div className="flex items-center justify-between mb-1">
                                         <span className="text-xs font-bold text-white flex items-center gap-2">
                                             <Calendar className="w-4 h-4 text-[#8B5CF6]" />
                                             Schedule for Later
                                         </span>
                                         {scheduleType === 'SCHEDULED' && <CheckCircle2 className="w-4 h-4 text-[#8B5CF6]" />}
                                     </div>
-                                    <p className="text-[11px] text-slate-400">
-                                        Queue campaign for future automated broadcast based on designated date, time, and timezone.
-                                    </p>
+                                    <p className="text-[11px] text-slate-400">Pick a future date, time, and timezone.</p>
                                 </div>
                             </div>
 
-                            {/* Scheduled Parameters */}
                             {scheduleType === 'SCHEDULED' && (
-                                <div className="p-5 bg-[#111318] rounded-2xl border border-[#2D333B] space-y-4">
-                                    <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
-                                        <Clock className="w-4 h-4 text-[#8B5CF6]" />
-                                        Scheduled Broadcast Configuration
-                                    </h4>
-
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                        <div>
-                                            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                                                Broadcast Date <span className="text-rose-400">*</span>
-                                            </label>
-                                            <input
-                                                type="date"
-                                                value={scheduledDate}
-                                                onChange={(e) => {
-                                                    setScheduledDate(e.target.value);
-                                                    if (errors.scheduledDate) setErrors(prev => ({ ...prev, scheduledDate: null }));
-                                                }}
-                                                className={`w-full bg-[#1C1F26] border rounded-xl px-3 py-2 text-xs text-white outline-none ${
-                                                    errors.scheduledDate ? 'border-rose-500' : 'border-[#2D333B] focus:border-[#8B5CF6]'
-                                                }`}
-                                            />
-                                            {errors.scheduledDate && <p className="text-rose-400 text-[10px] mt-1">{errors.scheduledDate}</p>}
-                                        </div>
-
-                                        <div>
-                                            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                                                Broadcast Time <span className="text-rose-400">*</span>
-                                            </label>
-                                            <input
-                                                type="time"
-                                                value={scheduledTime}
-                                                onChange={(e) => {
-                                                    setScheduledTime(e.target.value);
-                                                    if (errors.scheduledTime) setErrors(prev => ({ ...prev, scheduledTime: null }));
-                                                }}
-                                                className={`w-full bg-[#1C1F26] border rounded-xl px-3 py-2 text-xs text-white outline-none ${
-                                                    errors.scheduledTime ? 'border-rose-500' : 'border-[#2D333B] focus:border-[#8B5CF6]'
-                                                }`}
-                                            />
-                                            {errors.scheduledTime && <p className="text-rose-400 text-[10px] mt-1">{errors.scheduledTime}</p>}
-                                        </div>
+                                <div className="p-4 bg-[#111318] rounded-2xl border border-[#2D333B] grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                                    <div>
+                                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                                            Date <span className="text-rose-400">*</span>
+                                        </label>
+                                        <input
+                                            type="date"
+                                            value={scheduledDate}
+                                            onChange={(e) => {
+                                                setScheduledDate(e.target.value);
+                                                if (errors.scheduledDate) setErrors(prev => ({ ...prev, scheduledDate: null }));
+                                            }}
+                                            className={`w-full bg-[#1C1F26] border rounded-xl px-3 py-2 text-xs text-white outline-none ${
+                                                errors.scheduledDate ? 'border-rose-500' : 'border-[#2D333B] focus:border-[#8B5CF6]'
+                                            }`}
+                                        />
+                                        {errors.scheduledDate && <p className="text-rose-400 text-[10px] mt-1">{errors.scheduledDate}</p>}
                                     </div>
 
                                     <div>
                                         <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                                            Sender Timezone
+                                            Time <span className="text-rose-400">*</span>
+                                        </label>
+                                        <input
+                                            type="time"
+                                            value={scheduledTime}
+                                            onChange={(e) => {
+                                                setScheduledTime(e.target.value);
+                                                if (errors.scheduledTime) setErrors(prev => ({ ...prev, scheduledTime: null }));
+                                            }}
+                                            className={`w-full bg-[#1C1F26] border rounded-xl px-3 py-2 text-xs text-white outline-none ${
+                                                errors.scheduledTime ? 'border-rose-500' : 'border-[#2D333B] focus:border-[#8B5CF6]'
+                                            }`}
+                                        />
+                                        {errors.scheduledTime && <p className="text-rose-400 text-[10px] mt-1">{errors.scheduledTime}</p>}
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                                            Timezone
                                         </label>
                                         <select
                                             value={timezone}
@@ -957,66 +841,47 @@ const CampaignWizardModal = () => {
                                     </div>
                                 </div>
                             )}
-                        </div>
-                    )}
 
-                    {/* STEP 5: Review & Confirmation */}
-                    {currentStep === 5 && (
-                        <div className="space-y-6">
-                            <div>
-                                <h3 className="text-sm font-bold text-white mb-0.5">Step 5: Review &amp; Confirmation</h3>
-                                <p className="text-xs text-slate-400">
-                                    Review your campaign parameters and inspect the final rendered message before launch.
-                                </p>
-                            </div>
-
-                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                                {/* Summary Details Card */}
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                                 <div className="space-y-4">
-                                    <div className="bg-[#111318] p-5 rounded-2xl border border-[#2D333B] space-y-4">
+                                    <div className="bg-[#111318] p-4 rounded-2xl border border-[#2D333B] space-y-3">
                                         <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
                                             <FileText className="w-4 h-4 text-[#8B5CF6]" />
-                                            Campaign Configuration Summary
+                                            Campaign Summary
                                         </h4>
 
                                         <div className="divide-y divide-[#2D333B]/50 text-xs">
-                                            <div className="py-2.5 flex justify-between">
+                                            <div className="py-2 flex justify-between gap-2">
                                                 <span className="text-slate-400">Campaign Name:</span>
                                                 <span className="font-semibold text-white text-right">{name}</span>
                                             </div>
-                                            <div className="py-2.5 flex justify-between">
-                                                <span className="text-slate-400">Campaign Type:</span>
-                                                <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-[#8B5CF6]/20 text-[#8B5CF6] border border-[#8B5CF6]/30">
-                                                    {type} Broadcast
+                                            <div className="py-2 flex justify-between gap-2">
+                                                <span className="text-slate-400">Recipients:</span>
+                                                <span className="font-semibold text-white text-right">
+                                                    {selectedRecipients.length} ({audienceSource === 'CRM_GROUP' ? selectedGroup : audienceSource === 'CSV_IMPORT' ? 'CSV Import' : 'Manual Entry'})
                                                 </span>
                                             </div>
-                                            <div className="py-2.5 flex justify-between">
-                                                <span className="text-slate-400">Target Audience:</span>
-                                                <span className="font-semibold text-white">
-                                                    {selectedRecipients.length} Recipients ({audienceSource === 'CRM_GROUP' ? selectedGroup : audienceSource === 'CSV_IMPORT' ? 'CSV Import' : 'Manual Entry'})
-                                                </span>
-                                            </div>
-                                            <div className="py-2.5 flex justify-between">
-                                                <span className="text-slate-400">Selected Template:</span>
-                                                <span className="font-semibold text-[#25D366]">
+                                            <div className="py-2 flex justify-between gap-2">
+                                                <span className="text-slate-400">Template:</span>
+                                                <span className="font-semibold text-[#25D366] text-right">
                                                     {activeTemplate?.name} ({activeTemplate?.category})
                                                 </span>
                                             </div>
-                                            <div className="py-2.5 flex justify-between">
-                                                <span className="text-slate-400">Delivery Schedule:</span>
+                                            <div className="py-2 flex justify-between gap-2">
+                                                <span className="text-slate-400">Timing:</span>
                                                 <span className="font-semibold text-white text-right">
                                                     {scheduleType === 'IMMEDIATE' ? (
                                                         <span className="text-emerald-400">Send Immediately</span>
                                                     ) : (
-                                                        <span>{scheduledDate} at {scheduledTime} ({timezone.split(' ')[0]})</span>
+                                                        <span>{scheduledDate} at {scheduledTime}</span>
                                                     )}
                                                 </span>
                                             </div>
                                         </div>
                                     </div>
 
-                                    {/* Broadcast Cost Estimation Banner (WL-4 Centralized Pricing) */}
-                                    <div className="bg-[#1C1F26] p-4 rounded-xl border border-sky-500/30 text-xs space-y-2">
+                                    {/* Cost Estimation Banner */}
+                                    <div className="bg-[#1C1F26] p-4 rounded-xl border border-sky-500/30 text-xs space-y-1.5">
                                         <div className="flex items-center justify-between">
                                             <span className="font-bold text-sky-300 flex items-center gap-1.5">
                                                 <DollarSign className="w-4 h-4 text-sky-400" /> Estimated Broadcast Cost
@@ -1026,45 +891,32 @@ const CampaignWizardModal = () => {
                                             </span>
                                         </div>
                                         <p className="text-[11px] text-slate-400">
-                                            Calculation: {selectedRecipients.length} recipients &times; ${(Number(messagePricing?.[activeTemplate?.category || 'Marketing']?.unitPrice) || 0.045).toFixed(3)} per message ({activeTemplate?.category || 'Marketing'}). Held from Customer Wallet on launch &amp; settled on delivery.
+                                            {selectedRecipients.length} recipients &times; ${(Number(messagePricing?.[activeTemplate?.category || 'Marketing']?.unitPrice) || 0.045).toFixed(3)} per message ({activeTemplate?.category || 'Marketing'}). Deducted from Workspace Wallet on launch.
                                         </p>
                                     </div>
 
-                                    {/* Test Send Trigger (WA-4) */}
-                                    <div className="bg-[#16181D] p-3.5 rounded-xl border border-[#2D333B] flex items-center justify-between gap-3 text-xs">
-                                        <div className="flex items-center gap-2">
-                                            <Send className="w-4 h-4 text-indigo-400" />
-                                            <span className="text-slate-300">Test send to admin phone before launch</span>
+                                    {!apiMode && (
+                                        <div className="bg-[#16181D] p-3.5 rounded-xl border border-[#2D333B] flex items-center justify-between gap-3 text-xs">
+                                            <div className="flex items-center gap-2">
+                                                <Send className="w-4 h-4 text-indigo-400" />
+                                                <span className="text-slate-300">Test send to admin phone before launch</span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => toast.success('Test broadcast message sent to verified test recipient (+91 98765 43210)')}
+                                                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-bold text-xs shadow-sm transition-all active:scale-95 whitespace-nowrap"
+                                            >
+                                                Send Test
+                                            </button>
                                         </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => toast.success('Test broadcast message sent to verified test recipient (+91 98765 43210)')}
-                                            className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-bold text-xs shadow-sm transition-all active:scale-95 whitespace-nowrap"
-                                        >
-                                            Send Test
-                                        </button>
-                                    </div>
-
-                                    {/* Pre-flight Checks */}
-                                    <div className="bg-emerald-500/10 p-4 rounded-xl border border-emerald-500/20 text-xs text-emerald-300 space-y-2">
-                                        <p className="font-bold flex items-center gap-1.5 text-emerald-200">
-                                            <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                                            Pre-flight Validation Passed
-                                        </p>
-                                        <ul className="space-y-1 text-[11px] text-emerald-300/80 list-disc list-inside">
-                                            <li>WhatsApp Template status: <strong>Approved</strong> by Meta sandbox</li>
-                                            <li>Recipient phone numbers verified &amp; format normalized</li>
-                                            <li>All dynamic variables mapped with fallback values</li>
-                                            <li>Simulation engine ready for message dispatch</li>
-                                        </ul>
-                                    </div>
+                                    )}
                                 </div>
 
                                 {/* Preview Card */}
-                                <div className="space-y-3">
+                                <div className="space-y-2.5">
                                     <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
                                         <Eye className="w-4 h-4 text-[#25D366]" />
-                                        Sample Outgoing Message Preview
+                                        Message Preview
                                     </h4>
                                     <WhatsAppTemplatePreview
                                         template={activeTemplate}
@@ -1100,7 +952,7 @@ const CampaignWizardModal = () => {
                             Save as Draft
                         </button>
 
-                        {currentStep < 5 ? (
+                        {currentStep < 3 ? (
                             <button
                                 type="button"
                                 onClick={handleNext}

@@ -265,7 +265,7 @@ const TemplatesLibrary = () => {
                 </div>
 
                 {/* 2. DYNAMIC METRIC CARDS */}
-                <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5 sm:gap-3.5">
+                <div className={`grid grid-cols-2 sm:grid-cols-2 ${isApiAuthEnabled() ? 'lg:grid-cols-4' : 'lg:grid-cols-3 xl:grid-cols-5'} gap-2.5 sm:gap-3.5`}>
                     {/* Total Templates */}
                     <div className="bg-[#1C1F26] border border-[#2D333B] p-3.5 sm:p-4 rounded-2xl flex items-center justify-between gap-2 min-h-[78px] sm:min-h-0 h-full min-w-0">
                         <div className="min-w-0 flex-1">
@@ -310,16 +310,18 @@ const TemplatesLibrary = () => {
                         </div>
                     </div>
 
-                    {/* Drafts */}
-                    <div className="bg-[#1C1F26] border border-[#2D333B] p-3.5 sm:p-4 rounded-2xl flex items-center justify-between gap-2 min-h-[78px] sm:min-h-0 h-full col-span-2 lg:col-span-1 min-w-0">
-                        <div className="min-w-0 flex-1">
-                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider sm:tracking-widest mb-1 leading-tight truncate">Drafts</p>
-                            <p className="text-xl sm:text-2xl font-black text-slate-300 tracking-tight leading-none">{stats.draft}</p>
+                    {/* Drafts (demo mode only; Meta sync returns Approved/Pending/Rejected) */}
+                    {!isApiAuthEnabled() && (
+                        <div className="bg-[#1C1F26] border border-[#2D333B] p-3.5 sm:p-4 rounded-2xl flex items-center justify-between gap-2 min-h-[78px] sm:min-h-0 h-full col-span-2 lg:col-span-1 min-w-0">
+                            <div className="min-w-0 flex-1">
+                                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider sm:tracking-widest mb-1 leading-tight truncate">Drafts</p>
+                                <p className="text-xl sm:text-2xl font-black text-slate-300 tracking-tight leading-none">{stats.draft}</p>
+                            </div>
+                            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-100 text-[#486581] border border-slate-200 flex items-center justify-center font-bold shrink-0">
+                                <FileText size={17} className="sm:w-[18px] sm:h-[18px]" />
+                            </div>
                         </div>
-                        <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-100 text-[#486581] border border-slate-200 flex items-center justify-center font-bold shrink-0">
-                            <FileText size={17} className="sm:w-[18px] sm:h-[18px]" />
-                        </div>
-                    </div>
+                    )}
                 </div>
 
                 {/* 3. SEARCH & ADVANCED FILTER TOOLBAR */}
