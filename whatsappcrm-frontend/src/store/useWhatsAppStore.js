@@ -606,10 +606,11 @@ const useWhatsAppStore = create((set, get) => ({
             const created = normalizeApiMessage(res?.data);
             set((state) => {
                 const convMessages = state.messagesStore[convId] || [];
+                const alreadyExists = convMessages.some((m) => m.id === created.id);
                 return {
                     messagesStore: {
                         ...state.messagesStore,
-                        [convId]: [...convMessages, created],
+                        [convId]: alreadyExists ? convMessages : [...convMessages, created],
                     },
                     conversations: state.conversations.map((c) =>
                         c.id === convId

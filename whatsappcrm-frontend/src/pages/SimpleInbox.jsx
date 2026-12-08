@@ -222,9 +222,9 @@ const SimpleInbox = () => {
         }
 
         const text = newMessage.trim();
+        setNewMessage('');
         try {
             await sendMessage(selectedConv.id, text);
-            setNewMessage('');
 
             if (textareaRef.current) {
                 textareaRef.current.style.height = 'auto';
