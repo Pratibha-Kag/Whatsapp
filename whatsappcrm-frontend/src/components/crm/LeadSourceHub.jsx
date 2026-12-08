@@ -473,7 +473,7 @@ const LeadSourceHub = ({
                                             <IconComp size={19} />
                                         </div>
                                         <div className="min-w-0 flex-1">
-                                            <h3 className="text-[15px] font-bold text-white leading-snug break-words">{src.name}</h3>
+                                            <h3 className="text-[15px] font-bold text-white leading-snug break-words">{src.sourceLabel || src.name}</h3>
                                             <span
                                                 className={`inline-flex items-center mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
                                                     src.connected
@@ -490,10 +490,14 @@ const LeadSourceHub = ({
                                         type="button"
                                         role="switch"
                                         aria-checked={src.enabled}
-                                        aria-label={`Toggle ${src.name}`}
-                                        onClick={() => {
-                                            toggleLeadSource(src.id);
-                                            toast.info(`${src.name} ${src.enabled ? 'disabled' : 'enabled'}.`);
+                                        aria-label={`Toggle ${src.sourceLabel || src.name}`}
+                                        onClick={async () => {
+                                            if (apiMode) {
+                                                await updateLeadSource(src.id, { enabled: !src.enabled }, targetCustomerId);
+                                            } else {
+                                                toggleLeadSource(src.id);
+                                            }
+                                            toast.info(`${src.sourceLabel || src.name} ${src.enabled ? 'disabled' : 'enabled'}.`);
                                         }}
                                         className={`w-11 h-6 rounded-full transition-colors relative shrink-0 mt-0.5 ${
                                             src.enabled ? 'bg-[#8B5CF6]' : 'bg-[#2D333B]'
@@ -508,7 +512,9 @@ const LeadSourceHub = ({
                                 </div>
 
                                 <p className="text-xs text-slate-400 leading-relaxed break-words">
-                                    {src.description}
+                                    {apiMode && src.id === 'google_sheets'
+                                        ? 'Sync spreadsheet rows into workspace CRM leads with duplicate prevention.'
+                                        : src.description}
                                 </p>
                             </div>
 
@@ -528,7 +534,7 @@ const LeadSourceHub = ({
                                             : 'bg-[#111318] border border-[#2D333B] text-slate-300 hover:text-white hover:border-[#8B5CF6]'
                                     }`}
                                 >
-                                    {isSelected ? 'Configuring Source' : `Configure ${src.name}`}
+                                    {isSelected ? 'Configuring Source' : `Configure ${src.sourceLabel || src.name}`}
                                 </button>
                             </div>
                         </div>
@@ -551,7 +557,7 @@ const LeadSourceHub = ({
                                 </div>
                                 <div className="min-w-0">
                                     <h2 className="text-[15px] sm:text-[16px] font-bold text-white leading-snug">
-                                        {activeSource.name} Configuration &amp; Field Mapping
+                                        {activeSource.sourceLabel || activeSource.name} Configuration &amp; Field Mapping
                                     </h2>
                                     <p className="text-xs text-slate-400 mt-0.5">
                                         Status: {activeSource.lastTestStatus} • Last sync {activeSource.lastSync}
@@ -559,19 +565,21 @@ const LeadSourceHub = ({
                                 </div>
                             </div>
 
-                            <button
-                                type="button"
-                                onClick={handleTestConnection}
-                                disabled={testingId === activeSource.id}
-                                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#111318] border border-[#2D333B] hover:border-emerald-500 text-xs font-bold text-emerald-300 transition-colors shrink-0"
-                            >
-                                {testingId === activeSource.id ? (
-                                    <Loader2 size={13} className="animate-spin" />
-                                ) : (
-                                    <CheckCircle2 size={13} />
-                                )}
-                                <span>Test Connection</span>
-                            </button>
+                            {(!apiMode || activeSource.id === 'google_sheets') && (
+                                <button
+                                    type="button"
+                                    onClick={handleTestConnection}
+                                    disabled={testingId === activeSource.id}
+                                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#111318] border border-[#2D333B] hover:border-emerald-500 text-xs font-bold text-emerald-300 transition-colors shrink-0"
+                                >
+                                    {testingId === activeSource.id ? (
+                                        <Loader2 size={13} className="animate-spin" />
+                                    ) : (
+                                        <CheckCircle2 size={13} />
+                                    )}
+                                    <span>{apiMode && activeSource.id === 'google_sheets' ? 'Sync Now' : 'Test Connection'}</span>
+                                </button>
+                            )}
                         </div>
 
                         {/* Credentials & Source Config Inputs */}

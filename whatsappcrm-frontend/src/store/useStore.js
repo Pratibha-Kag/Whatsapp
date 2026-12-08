@@ -2135,6 +2135,7 @@ const useAppStore = create((set, get) => {
                         return {
                             ...src,
                             ...remote,
+                            name: remote.name && !remote.name.includes('_') ? remote.name : src.name,
                             config: {},
                             fieldMapping: remote.fieldMapping || src.fieldMapping,
                         };

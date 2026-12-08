@@ -17,15 +17,34 @@ const PAYMENTS_STORAGE_KEY = 'whatsapp_crm_payments_dev1_v1';
 const PAYMENT_SOURCES_STORAGE_KEY = 'whatsapp_crm_payment_sources_dev1_v1';
 const PAYMENT_RULES_STORAGE_KEY = 'whatsapp_crm_payment_rules_dev1_v1';
 
-const normalizeApiAutomation = (a) => ({
-    ...a,
-    stats: a.stats || {
-        totalRuns: a.totalRuns ?? 0,
-        success: a.successCount ?? 0,
-        failed: a.failedCount ?? 0,
-        skipped: a.skippedCount ?? 0,
-    },
-});
+const normalizeApiAutomation = (a) => {
+    const templates = useWhatsAppTemplateStore.getState().templates || [];
+    const matchedTpl = a?.templateId ? templates.find((t) => t.id === a.templateId) : null;
+    return {
+        ...a,
+        templateName: a.template?.name || a.templateName || matchedTpl?.name || 'WhatsApp Template',
+        templateCategory: a.template?.category || a.templateCategory || matchedTpl?.category || 'Utility',
+        stats: a.stats || {
+            totalRuns: a.totalRuns ?? 0,
+            success: a.successCount ?? 0,
+            failed: a.failedCount ?? 0,
+            skipped: a.skippedCount ?? 0,
+        },
+    };
+};
+
+const normalizeApiExecution = (e) => {
+    const templates = useWhatsAppTemplateStore.getState().templates || [];
+    const matchedTpl = e?.automation?.templateId
+        ? templates.find((t) => t.id === e.automation.templateId)
+        : null;
+    return {
+        ...e,
+        automationName: e.automation?.name || e.automationName || 'Automation Rule',
+        triggerType: e.automation?.type || e.triggerType || 'Event',
+        templateName: e.templateName || matchedTpl?.name || 'WhatsApp Template',
+    };
+};
 
 const normalizeApiAppointment = (a) => ({
     ...a,
@@ -271,18 +290,18 @@ const useWhatsAppAutomationStore = create((set, get) => ({
         if (!isApiAuthEnabled()) return;
         set({ loadingAutomations: true, automationsError: null });
         try {
-            const query = customerId && customerId !== 'All' && customerId !== 'platform'
-                ? `?limit=100&customerId=${encodeURIComponent(customerId)}`
-                : '?limit=100';
-            const [autoRes, apptRes, payRes] = await Promise.all([
-                apiRequest(`/automations${query}`),
-                apiRequest(`/appointments${query}`),
-                apiRequest(`/payments${query}`),
+            const tenantParam = customerId && customerId !== 'All' && customerId !== 'platform' && customerId !== '__unassigned__'
+                ? `customerId=${encodeURIComponent(customerId)}`
+                : '';
+            const autoQuery = tenantParam ? `?limit=100&${tenantParam}` : '?limit=100';
+            const execQuery = tenantParam ? `?${tenantParam}` : '';
+            const [autoRes, execRes] = await Promise.all([
+                apiRequest(`/automations${autoQuery}`),
+                apiRequest(`/automations/executions${execQuery}`),
             ]);
             set({
                 automations: Array.isArray(autoRes?.data) ? autoRes.data.map(normalizeApiAutomation) : [],
-                appointments: Array.isArray(apptRes?.data) ? apptRes.data.map(normalizeApiAppointment) : [],
-                payments: Array.isArray(payRes?.data) ? payRes.data.map(normalizeApiPayment) : [],
+                executionHistory: Array.isArray(execRes?.data) ? execRes.data.map(normalizeApiExecution) : [],
                 loadingAutomations: false,
                 automationsError: null,
             });
@@ -526,6 +545,9 @@ const useWhatsAppAutomationStore = create((set, get) => ({
                 ...(updates.quietHours !== undefined ? { quietHours: updates.quietHours } : {}),
                 ...(updates.conditions !== undefined ? { conditions: updates.conditions } : {}),
                 ...(updates.audienceConfig !== undefined ? { audienceConfig: updates.audienceConfig } : {}),
+                ...(updates.variableMappings !== undefined && !Array.isArray(updates.variableMappings)
+                    ? { variableMappings: updates.variableMappings }
+                    : {}),
                 ...(updates.schedule !== undefined ? { schedule: updates.schedule } : {}),
                 ...(updates.status !== undefined ? { status: updates.status } : {}),
             };

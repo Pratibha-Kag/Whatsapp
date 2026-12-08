@@ -782,13 +782,52 @@ const GoogleScraper = () => {
                         </div>
                     )}
 
-                    <div className="flex items-center gap-1.5 bg-emerald-100/90 text-emerald-800 border border-emerald-300 px-3 py-1.5 rounded-xl text-xs font-bold shadow-sm shrink-0">
-                        <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse shrink-0" />
-                        <span>Interactive Demo Simulation</span>
-                    </div>
+                    {isApiAuthEnabled() ? (
+                        <div className="flex items-center gap-1.5 bg-amber-100/90 text-amber-800 border border-amber-300 px-3 py-1.5 rounded-xl text-xs font-bold shadow-sm shrink-0">
+                            <Clock className="w-3.5 h-3.5 shrink-0" />
+                            <span>On Hold &bull; Client Repo Pending</span>
+                        </div>
+                    ) : (
+                        <div className="flex items-center gap-1.5 bg-emerald-100/90 text-emerald-800 border border-emerald-300 px-3 py-1.5 rounded-xl text-xs font-bold shadow-sm shrink-0">
+                            <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse shrink-0" />
+                            <span>Interactive Demo Simulation</span>
+                        </div>
+                    )}
                 </div>
             </div>
 
+            {isApiAuthEnabled() ? (
+                <div className="bg-white/80 backdrop-blur-md border border-[#BAE3FF]/80 rounded-2xl p-6 sm:p-8 shadow-sm text-[#182B36] space-y-4">
+                    <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 border border-amber-200 flex items-center justify-center shrink-0">
+                            <Info className="w-5 h-5" />
+                        </div>
+                        <div className="space-y-1.5">
+                            <h2 className="text-base sm:text-lg font-bold text-[#182B36]">
+                                Google Business Integration On Hold
+                            </h2>
+                            <p className="text-xs sm:text-sm text-[#486581] leading-relaxed max-w-2xl">
+                                This module is preserved in the sidebar and kept on hold pending the client&apos;s existing Google Business repository. No Google Places API scraping or simulated lead extraction runs in this phase.
+                            </p>
+                        </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-xs">
+                        <div className="p-3 rounded-xl bg-[#EEF7FE]/70 border border-[#BAE3FF]/70">
+                            <span className="font-bold text-[#0085F5] block mb-0.5">Active Lead Sources</span>
+                            <span className="text-[#486581]">Use Meta Ads, Google Ads, Google Sheets &amp; External Software API in Integrations.</span>
+                        </div>
+                        <div className="p-3 rounded-xl bg-[#EEF7FE]/70 border border-[#BAE3FF]/70">
+                            <span className="font-bold text-[#0085F5] block mb-0.5">Integration Status</span>
+                            <span className="text-[#486581]">Awaiting client&apos;s existing repository for Phase 2 hookup.</span>
+                        </div>
+                        <div className="p-3 rounded-xl bg-[#EEF7FE]/70 border border-[#BAE3FF]/70">
+                            <span className="font-bold text-[#0085F5] block mb-0.5">Compliance</span>
+                            <span className="text-[#486581]">CRM opt-in logging &amp; workspace tenant isolation ready.</span>
+                        </div>
+                    </div>
+                </div>
+            ) : (
+                <>
             {/* Compact Simulation Notice with audit-preserved F3 Specification Report */}
             <div className="bg-white/35 backdrop-blur-xl border border-white/75 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 sm:gap-3 text-xs text-[#102536] shadow-[0_8px_24px_rgba(24,98,148,0.06)] min-w-0">
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -2028,6 +2067,8 @@ const GoogleScraper = () => {
                     onCreateAnyway={() => handleResolveDuplicate('createAnyway')}
                     onClose={() => handleResolveDuplicate('skip')}
                 />
+            )}
+                </>
             )}
         </div>
     );

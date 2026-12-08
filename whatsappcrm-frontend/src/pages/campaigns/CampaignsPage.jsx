@@ -87,20 +87,14 @@ const CampaignsPage = () => {
     return (
         <div className="w-full max-w-full min-w-0 overflow-x-hidden min-h-screen bg-[#111318] text-white p-4 sm:p-6 lg:p-8 space-y-6">
             {/* Top Navigation & Header */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#2D333B] pb-6 w-full min-w-0">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#2D333B] pb-5 w-full min-w-0">
                 <div className="min-w-0">
-                    <div className="flex items-center gap-2 mb-1">
-                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#8B5CF6]/15 text-[#8B5CF6] border border-[#8B5CF6]/30 flex items-center gap-1.5">
-                            <Sparkles className="w-3 h-3" />
-                            WhatsApp CRM Engine
-                        </span>
-                    </div>
                     <h1 className="text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
                         <Send className="w-6 h-6 text-[#8B5CF6]" />
-                        Manual &amp; Bulk Campaign Management
+                        WhatsApp Campaigns
                     </h1>
                     <p className="text-xs text-slate-400 mt-1 max-w-2xl">
-                        Schedule and broadcast personalized WhatsApp messages to contacts and leads. Track delivery telemetry (Sent, Delivered, Read, Failed) in real time.
+                        Broadcast or schedule approved Meta WhatsApp templates to your contacts and leads in 3 simple steps.
                     </p>
                 </div>
 
@@ -117,68 +111,32 @@ const CampaignsPage = () => {
                 </div>
             </div>
 
-            {/* Dynamic Telemetry Metric Cards (8 Dynamic Metrics) */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8 gap-3">
-                {/* 1. Total Campaigns */}
+            {/* Clean Summary Metric Cards (4 Core Metrics) */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B]">
                     <span className="text-[10px] text-slate-400 uppercase font-semibold">Total Campaigns</span>
                     <p className="text-xl font-bold text-white mt-1">{overallStats.total}</p>
-                    <span className="text-[10px] text-slate-500">In database</span>
+                    <span className="text-[10px] text-slate-500">{overallStats.completed} completed</span>
                 </div>
 
-                {/* 2. Active / Running */}
-                <div className="p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B]">
-                    <span className="text-[10px] text-blue-400 uppercase font-semibold flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"></span> Running
-                    </span>
-                    <p className="text-xl font-bold text-blue-400 mt-1">{overallStats.active}</p>
-                    <span className="text-[10px] text-slate-500">Broadcasting</span>
-                </div>
-
-                {/* 3. Scheduled */}
                 <div className="p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B]">
                     <span className="text-[10px] text-purple-400 uppercase font-semibold flex items-center gap-1">
-                        <Clock className="w-3 h-3" /> Scheduled
+                        <Clock className="w-3 h-3" /> Active &amp; Scheduled
                     </span>
-                    <p className="text-xl font-bold text-purple-400 mt-1">{overallStats.scheduled}</p>
-                    <span className="text-[10px] text-slate-500">In queue</span>
+                    <p className="text-xl font-bold text-purple-400 mt-1">{overallStats.active + overallStats.scheduled}</p>
+                    <span className="text-[10px] text-slate-500">{overallStats.active} running &bull; {overallStats.scheduled} scheduled</span>
                 </div>
 
-                {/* 4. Completed */}
                 <div className="p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B]">
-                    <span className="text-[10px] text-emerald-400 uppercase font-semibold flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" /> Completed
-                    </span>
-                    <p className="text-xl font-bold text-emerald-400 mt-1">{overallStats.completed}</p>
-                    <span className="text-[10px] text-slate-500">Delivered</span>
-                </div>
-
-                {/* 5. Total Recipients */}
-                <div className="p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B]">
-                    <span className="text-[10px] text-slate-400 uppercase font-semibold">Recipients</span>
-                    <p className="text-xl font-bold text-white mt-1">{overallStats.totalRecipients}</p>
-                    <span className="text-[10px] text-slate-500">Target contacts</span>
-                </div>
-
-                {/* 6. Messages Sent */}
-                <div className="p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B]">
-                    <span className="text-[10px] text-blue-400 uppercase font-semibold">Sent Messages</span>
+                    <span className="text-[10px] text-blue-400 uppercase font-semibold">Messages Sent</span>
                     <p className="text-xl font-bold text-blue-400 mt-1">{overallStats.totalSent}</p>
-                    <span className="text-[10px] text-slate-500">Dispatched</span>
+                    <span className="text-[10px] text-slate-500">{overallStats.totalRecipients} target recipients</span>
                 </div>
 
-                {/* 7. Delivery Rate */}
                 <div className="p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B]">
-                    <span className="text-[10px] text-cyan-400 uppercase font-semibold">Delivery Rate</span>
-                    <p className="text-xl font-bold text-cyan-400 mt-1">{overallStats.deliveryRate}%</p>
-                    <span className="text-[10px] text-slate-500">{overallStats.totalDelivered} reached</span>
-                </div>
-
-                {/* 8. Read Rate */}
-                <div className="p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B]">
-                    <span className="text-[10px] text-[#25D366] uppercase font-semibold">Read Rate</span>
-                    <p className="text-xl font-bold text-[#25D366] mt-1">{overallStats.readRate}%</p>
-                    <span className="text-[10px] text-slate-500">{overallStats.totalRead} opened</span>
+                    <span className="text-[10px] text-[#25D366] uppercase font-semibold">Delivery &amp; Read Rate</span>
+                    <p className="text-xl font-bold text-[#25D366] mt-1">{overallStats.deliveryRate}%</p>
+                    <span className="text-[10px] text-slate-500">{overallStats.readRate}% read ({overallStats.totalDelivered} delivered)</span>
                 </div>
             </div>
 

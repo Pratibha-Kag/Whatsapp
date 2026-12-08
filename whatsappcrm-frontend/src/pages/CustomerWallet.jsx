@@ -313,7 +313,7 @@ const CustomerWallet = () => {
         {
             title: 'Total Deductions',
             value: formatCurrency(summary.totalDeductions),
-            subtitle: `${summary.billedMessages.toLocaleString()} billed demo messages`,
+            subtitle: `${summary.billedMessages.toLocaleString()} ${apiMode ? 'billed messages' : 'billed demo messages'}`,
             icon: ArrowUpRight,
             iconBg: 'bg-amber-500/10',
             iconColor: 'text-amber-700',
@@ -450,7 +450,9 @@ const CustomerWallet = () => {
                             <CreditCard size={18} />
                         </div>
                         <div>
-                            <h2 className="text-[17px] font-extrabold text-[#182B36]">Wallet Recharge (Simulated)</h2>
+                            <h2 className="text-[17px] font-extrabold text-[#182B36]">
+                                {apiMode ? 'Wallet Recharge' : 'Wallet Recharge (Simulated)'}
+                            </h2>
                             <p className="text-xs font-medium text-[#486581]">Select a preset or enter custom top-up amount</p>
                         </div>
                     </div>
@@ -542,7 +544,7 @@ const CustomerWallet = () => {
 
                     <p className="text-[11px] font-medium text-[#486581] glass-panel-subtle p-3 rounded-xl">
                         {apiMode
-                            ? `${mockWalletConfig.pricingDisclaimer} Payments are processed live via Razorpay and credited after signature verification.`
+                            ? 'Rates apply per delivered message or AI response. Payments are processed live via Razorpay and credited after signature verification.'
                             : `${mockWalletConfig.pricingDisclaimer} No real card charge or payment gateway call occurs.`}
                     </p>
 
@@ -788,17 +790,17 @@ const CustomerWallet = () => {
                 customers={customers}
                 showCustomerColumn={false}
                 title={`${customer.companyName} — Transaction History`}
-                subtitle="Filter workspace wallet charges, broadcast deductions, and simulated top-ups"
+                subtitle={apiMode ? 'Filter workspace wallet charges, broadcast deductions, and Razorpay top-ups' : 'Filter workspace wallet charges, broadcast deductions, and simulated top-ups'}
                 onSelectInvoice={(txn) => setStatementModal({ open: true, transaction: txn })}
                 pageSize={6}
             />
 
-            {/* Simulated Payment Gateway Modal */}
+            {/* Payment Gateway Modal */}
             {isPaymentModalOpen && (
                 <div
                     role="dialog"
                     aria-modal="true"
-                    aria-label="Simulated Payment Gateway Checkout"
+                    aria-label={apiMode ? 'Razorpay Wallet Checkout' : 'Simulated Payment Gateway Checkout'}
                     className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-md animate-in fade-in duration-200"
                 >
                     <div className="glass-modal-dialog rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col">
@@ -808,9 +810,11 @@ const CustomerWallet = () => {
                                     <CreditCard size={20} />
                                 </div>
                                 <div>
-                                    <h3 className="text-base font-extrabold text-[#182B36]">Simulated Payment Gateway</h3>
+                                    <h3 className="text-base font-extrabold text-[#182B36]">
+                                        {apiMode ? 'Razorpay Wallet Recharge' : 'Simulated Payment Gateway'}
+                                    </h3>
                                     <p className="text-xs font-semibold text-[#486581]">
-                                        Frontend demo checkout for {customer.companyName}
+                                        {apiMode ? `Secure checkout for ${customer.companyName}` : `Frontend demo checkout for ${customer.companyName}`}
                                     </p>
                                 </div>
                             </div>

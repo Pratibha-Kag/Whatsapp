@@ -343,8 +343,11 @@ const ExternalSoftwareIntegrations = () => {
     }, [fetchExternalIntegrations, activeCustomerId]);
     const [lastSyncBanner, setLastSyncBanner] = useState(null);
 
-    // F2 Spec: REST API, Webhooks, Reconciliation & Backfill States
-    const [apiKey, setApiKey] = useState(`sk_live_${activeCustomerId}_${Math.random().toString(36).substring(2, 10)}`);
+    // F2 Spec: REST API, Webhooks & Live Inbound Ingestion States
+    const apiMode = isApiAuthEnabled();
+    const [apiKey, setApiKey] = useState(
+        apiMode ? '' : `sk_live_${activeCustomerId}_${Math.random().toString(36).substring(2, 10)}`
+    );
     const [workspaceKeys, setWorkspaceKeys] = useState([]);
     const [ingestEndpointUrl, setIngestEndpointUrl] = useState(`${(import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000/api/v1').replace(/\/+$/, '')}/ingest/events`);
     const [apiLogs, setApiLogs] = useState([]);
@@ -729,7 +732,7 @@ const ExternalSoftwareIntegrations = () => {
                     </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 min-w-0">
+                <div className={`grid grid-cols-1 md:grid-cols-2 ${apiMode ? '' : 'lg:grid-cols-4'} gap-3 sm:gap-4 min-w-0`}>
                     {/* Scoped API Key */}
                     <div className="bg-[#111318] p-3 sm:p-3.5 rounded-xl border border-[#2D333B] space-y-2 min-w-0">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -739,18 +742,22 @@ const ExternalSoftwareIntegrations = () => {
                                 onClick={handleRotateApiKey}
                                 className="text-[11px] font-bold text-[#0085F5] hover:underline shrink-0 py-0.5"
                             >
-                                {isApiAuthEnabled() ? 'Generate Key' : 'Rotate Key'}
+                                {apiMode ? 'Generate Key' : 'Rotate Key'}
                             </button>
                         </div>
                         <div className="flex items-center justify-between gap-2 bg-[#1C1F26] p-2 sm:p-2.5 rounded-lg border border-[#2D333B] min-w-0">
-                            <code className="text-xs text-indigo-300 font-mono break-all min-w-0 flex-1">{apiKey}</code>
+                            <code className="text-xs text-indigo-300 font-mono break-all min-w-0 flex-1">
+                                {apiKey || (workspaceKeys[0]?.keyPrefix ? `${workspaceKeys[0].keyPrefix}•••••••• (generate new key to reveal)` : 'Click "Generate Key" to issue wcrm_live_ key')}
+                            </code>
                             <button
                                 type="button"
+                                disabled={!apiKey}
                                 onClick={() => {
+                                    if (!apiKey) return;
                                     navigator.clipboard.writeText(apiKey);
                                     toast.success('API Key copied to clipboard');
                                 }}
-                                className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-[#111318] shrink-0 transition-colors"
+                                className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-[#111318] shrink-0 transition-colors disabled:opacity-40"
                                 title="Copy Key"
                                 aria-label="Copy Key"
                             >
@@ -782,51 +789,55 @@ const ExternalSoftwareIntegrations = () => {
                         <p className="text-[10px] text-slate-400 leading-relaxed break-words">Header: <code className="text-indigo-300">x-api-key</code> • Duplicate <code className="text-indigo-300">externalEventId</code> auto-ignored</p>
                     </div>
 
-                    {/* Reconciliation & Backfill */}
-                    <div className="bg-[#111318] p-3 sm:p-3.5 rounded-xl border border-[#2D333B] space-y-2 min-w-0 flex flex-col justify-between">
-                        <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Reconciliation &amp; Backfill</span>
-                        <div className="grid grid-cols-2 gap-2 items-stretch">
-                            <button
-                                type="button"
-                                disabled={isReconciling}
-                                onClick={handleRunReconciliation}
-                                className="min-h-[38px] py-2 px-2.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-xs font-bold text-sky-400 transition flex items-center justify-center gap-1.5"
-                            >
-                                <Clock size={12} className="shrink-0" />
-                                <span>{isReconciling ? 'Checking...' : 'Reconcile'}</span>
-                            </button>
-                            <button
-                                type="button"
-                                disabled={isBackfilling}
-                                onClick={handleRunBackfill}
-                                className="min-h-[38px] py-2 px-2.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-xs font-bold text-indigo-300 transition flex items-center justify-center gap-1.5"
-                            >
-                                <Database size={12} className="shrink-0" />
-                                <span>{isBackfilling ? 'Backfilling...' : 'Backfill'}</span>
-                            </button>
-                        </div>
-                        <p className="text-[10px] text-slate-500 leading-relaxed break-words">Nightly pull (02:00 AM) + backfill without sending.</p>
-                    </div>
+                    {!apiMode && (
+                        <>
+                            {/* Reconciliation & Backfill (demo mode only) */}
+                            <div className="bg-[#111318] p-3 sm:p-3.5 rounded-xl border border-[#2D333B] space-y-2 min-w-0 flex flex-col justify-between">
+                                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Reconciliation &amp; Backfill</span>
+                                <div className="grid grid-cols-2 gap-2 items-stretch">
+                                    <button
+                                        type="button"
+                                        disabled={isReconciling}
+                                        onClick={handleRunReconciliation}
+                                        className="min-h-[38px] py-2 px-2.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-xs font-bold text-sky-400 transition flex items-center justify-center gap-1.5"
+                                    >
+                                        <Clock size={12} className="shrink-0" />
+                                        <span>{isReconciling ? 'Checking...' : 'Reconcile'}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={isBackfilling}
+                                        onClick={handleRunBackfill}
+                                        className="min-h-[38px] py-2 px-2.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-xs font-bold text-indigo-300 transition flex items-center justify-center gap-1.5"
+                                    >
+                                        <Database size={12} className="shrink-0" />
+                                        <span>{isBackfilling ? 'Backfilling...' : 'Backfill'}</span>
+                                    </button>
+                                </div>
+                                <p className="text-[10px] text-slate-500 leading-relaxed break-words">Nightly pull (02:00 AM) + backfill without sending.</p>
+                            </div>
 
-                    {/* Write-Back Status */}
-                    <div className="bg-[#111318] p-3 sm:p-3.5 rounded-xl border border-[#2D333B] space-y-2 min-w-0 flex flex-col justify-between">
-                        <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Reply Write-Back</span>
-                            <input
-                                type="checkbox"
-                                checked={writeBackEnabled}
-                                onChange={(e) => {
-                                    setWriteBackEnabled(e.target.checked);
-                                    toast.info(`Reply write-back ${e.target.checked ? 'enabled' : 'disabled'}`);
-                                }}
-                                className="accent-[#0085F5] h-4 w-4 cursor-pointer shrink-0"
-                            />
-                        </div>
-                        <div className="text-[11px] text-slate-300 leading-relaxed break-words">
-                            Delivery status &amp; customer replies (<strong className="text-emerald-400">Confirm</strong> / <strong className="text-amber-400">Reschedule</strong>) automatically posted back.
-                        </div>
-                        <p className="text-[10px] text-emerald-400 font-semibold">Two-way sync active</p>
-                    </div>
+                            {/* Write-Back Status (demo mode only) */}
+                            <div className="bg-[#111318] p-3 sm:p-3.5 rounded-xl border border-[#2D333B] space-y-2 min-w-0 flex flex-col justify-between">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Reply Write-Back</span>
+                                    <input
+                                        type="checkbox"
+                                        checked={writeBackEnabled}
+                                        onChange={(e) => {
+                                            setWriteBackEnabled(e.target.checked);
+                                            toast.info(`Reply write-back ${e.target.checked ? 'enabled' : 'disabled'}`);
+                                        }}
+                                        className="accent-[#0085F5] h-4 w-4 cursor-pointer shrink-0"
+                                    />
+                                </div>
+                                <div className="text-[11px] text-slate-300 leading-relaxed break-words">
+                                    Delivery status &amp; customer replies (<strong className="text-emerald-400">Confirm</strong> / <strong className="text-amber-400">Reschedule</strong>) automatically posted back.
+                                </div>
+                                <p className="text-[10px] text-emerald-400 font-semibold">Two-way sync active</p>
+                            </div>
+                        </>
+                    )}
                 </div>
 
                 {/* Sample API Payload Documentation & Workspace Keys List */}
@@ -871,7 +882,7 @@ const ExternalSoftwareIntegrations = () => {
                         </pre>
                         <div className="space-y-2">
                             <pre className="p-3 rounded-xl bg-[#16181D] border border-[#2D333B] text-[11px] text-sky-300 font-mono overflow-x-auto">
-{`curl -X POST "${ingestEndpointUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "x-api-key: ${apiKey}" \\\n  -d '${JSON.stringify(samplePayloads[sampleEventTab])}'`}
+{`curl -X POST "${ingestEndpointUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "x-api-key: ${apiKey || '<YOUR_WCRM_LIVE_API_KEY>'}" \\\n  -d '${JSON.stringify(samplePayloads[sampleEventTab])}'`}
                             </pre>
                             {isApiAuthEnabled() && workspaceKeys.length > 0 && (
                                 <div className="p-2.5 rounded-xl bg-[#16181D] border border-[#2D333B] space-y-1.5">
@@ -900,7 +911,9 @@ const ExternalSoftwareIntegrations = () => {
                 <span className="leading-relaxed break-words">
                     Note: WhatsApp / Social channels remain in <Link to={`/${rolePath}/integrations`} className="text-indigo-300 hover:underline font-semibold">Integrations</Link>, and Ad/Web lead forms remain in <Link to={`/${rolePath}/lead-sources`} className="text-indigo-300 hover:underline font-semibold">Lead Sources</Link>.
                 </span>
-                <span className="text-[11px] text-slate-500 shrink-0">Unconfirmed software names clearly labeled as Demo.</span>
+                {!apiMode && (
+                    <span className="text-[11px] text-slate-500 shrink-0">Unconfirmed software names clearly labeled as Demo.</span>
+                )}
             </div>
 
             {/* Super Admin Customer-Wise Overview Matrix */}
@@ -1110,7 +1123,9 @@ const ExternalSoftwareIntegrations = () => {
                 <div className="xl:col-span-5 bg-[#1C1F26] rounded-2xl sm:rounded-[20px] border border-[#2D333B] overflow-hidden flex flex-col min-w-0">
                     <div className="p-3.5 sm:p-5 border-b border-[#2D333B] bg-[#16181D] space-y-3">
                         <div className="min-w-0">
-                            <h2 className="text-[15px] sm:text-[16px] font-bold text-white">Synchronized Data Preview (Demo)</h2>
+                            <h2 className="text-[15px] sm:text-[16px] font-bold text-white">
+                                {apiMode ? 'Synchronized Data Preview' : 'Synchronized Data Preview (Demo)'}
+                            </h2>
                             <p className="text-xs text-slate-400 mt-0.5 leading-relaxed break-words">
                                 Sample customer, appointment &amp; payment records for {activeCustomer?.companyName}
                             </p>
@@ -1140,7 +1155,7 @@ const ExternalSoftwareIntegrations = () => {
                     <div className="p-3 sm:p-4 space-y-2.5 flex-1 overflow-y-auto max-h-[420px]">
                         {scopedPreviewRecords.length === 0 ? (
                             <div className="py-10 text-center text-xs text-slate-400">
-                                No dummy {previewTab} records yet for {activeCustomer?.companyName}. Run a Sync above to preview incoming records.
+                                No {previewTab} records synced yet for {activeCustomer?.companyName}. Push events to the inbound API endpoint above to populate logs.
                             </div>
                         ) : (
                             scopedPreviewRecords.map((rec) => {
