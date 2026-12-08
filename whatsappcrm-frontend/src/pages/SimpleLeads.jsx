@@ -96,23 +96,55 @@ const renderSourceBadge = (source) => {
 
 const ModalSelectDropdown = ({ id, label, value, options, onChange }) => {
     const [open, setOpen] = useState(false);
+    const [menuStyle, setMenuStyle] = useState(null);
     const ref = useRef(null);
+    const listboxRef = useRef(null);
+
+    const updatePosition = () => {
+        if (!ref.current) return;
+        const rect = ref.current.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom - 12;
+        const spaceAbove = rect.top - 12;
+        const openUpward = spaceBelow < 180 && spaceAbove > spaceBelow;
+        const maxHeight = Math.min(224, Math.max(120, openUpward ? spaceAbove : spaceBelow));
+
+        setMenuStyle({
+            position: 'fixed',
+            left: rect.left,
+            width: rect.width,
+            maxHeight,
+            zIndex: 9999,
+            ...(openUpward
+                ? { bottom: window.innerHeight - rect.top + 6 }
+                : { top: rect.bottom + 6 }),
+        });
+    };
 
     useEffect(() => {
         if (!open) return undefined;
+        updatePosition();
+
         const handleOutside = (e) => {
-            if (ref.current && !ref.current.contains(e.target)) setOpen(false);
+            const inTrigger = ref.current && ref.current.contains(e.target);
+            const inMenu = listboxRef.current && listboxRef.current.contains(e.target);
+            if (!inTrigger && !inMenu) setOpen(false);
         };
         const handleKey = (e) => {
             if (e.key === 'Escape') setOpen(false);
         };
+        const handleReposition = () => updatePosition();
+
         document.addEventListener('mousedown', handleOutside);
         document.addEventListener('touchstart', handleOutside);
         document.addEventListener('keydown', handleKey);
+        window.addEventListener('resize', handleReposition);
+        window.addEventListener('scroll', handleReposition, true);
         return () => {
             document.removeEventListener('mousedown', handleOutside);
             document.removeEventListener('touchstart', handleOutside);
             document.removeEventListener('keydown', handleKey);
+            window.removeEventListener('resize', handleReposition);
+            window.removeEventListener('scroll', handleReposition, true);
         };
     }, [open]);
 
@@ -133,10 +165,12 @@ const ModalSelectDropdown = ({ id, label, value, options, onChange }) => {
                 <ChevronDown size={14} className={`shrink-0 opacity-70 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
             </button>
 
-            {open && (
+            {open && menuStyle && createPortal(
                 <div
+                    ref={listboxRef}
                     role="listbox"
-                    className="absolute left-0 right-0 top-full mt-1.5 w-full max-w-full bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-[0_12px_30px_rgba(15,42,74,0.16)] p-1 z-50 max-h-56 overflow-y-auto"
+                    style={menuStyle}
+                    className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-[0_12px_30px_rgba(15,42,74,0.16)] p-1 overflow-y-auto"
                 >
                     {options.map((opt) => {
                         const active = opt.value === value;
@@ -160,7 +194,8 @@ const ModalSelectDropdown = ({ id, label, value, options, onChange }) => {
                             </button>
                         );
                     })}
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     );
