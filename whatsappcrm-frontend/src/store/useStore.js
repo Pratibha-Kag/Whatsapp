@@ -2263,6 +2263,15 @@ const useAppStore = create((set, get) => {
                     Object.entries(rawCreds).filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '')
                 );
                 const hasCredPayload = Object.keys(filteredCreds).length > 0;
+                const existingSource = (get().leadSourcesByCustomer?.[resolvedTenant] || get().leadSources || [])
+                    .find((s) => s.id === sourceId || s.sourceKey === sourceId);
+                const mergedMetadata = updates.metadata !== undefined
+                    ? {
+                        ...(existingSource?.metadata && typeof existingSource.metadata === 'object' ? existingSource.metadata : {}),
+                        ...updates.metadata,
+                    }
+                    : undefined;
+
                 const res = await apiRequest(`/lead-sources/${encodeURIComponent(sourceId)}${query}`, {
                     method: 'PUT',
                     body: {
@@ -2271,6 +2280,7 @@ const useAppStore = create((set, get) => {
                         ...(updates.enabled !== undefined ? { enabled: updates.enabled } : {}),
                         ...(hasCredPayload ? { credentials: filteredCreds } : {}),
                         ...(updates.fieldMapping !== undefined ? { fieldMapping: updates.fieldMapping } : {}),
+                        ...(mergedMetadata !== undefined ? { metadata: mergedMetadata } : {}),
                     },
                 });
                 const updated = res?.data;
@@ -2281,6 +2291,7 @@ const useAppStore = create((set, get) => {
                         config: {},
                         hasCredentials: Boolean(updated.hasCredentials || hasCredPayload),
                         lastSync: updated.lastSyncAt ? new Date(updated.lastSyncAt).toLocaleString() : 'Never',
+                        metadata: updated.metadata ?? mergedMetadata ?? existingSource?.metadata ?? null,
                     };
                     set((state) => {
                         const prev = state.leadSourcesByCustomer[resolvedTenant] || state.leadSources || [];
@@ -2312,6 +2323,14 @@ const useAppStore = create((set, get) => {
                         ...src,
                         ...updates,
                         config: updates.config ? { ...src.config, ...updates.config } : src.config,
+                        ...(updates.metadata !== undefined
+                            ? {
+                                metadata: {
+                                    ...(src.metadata && typeof src.metadata === 'object' ? src.metadata : {}),
+                                    ...updates.metadata,
+                                },
+                            }
+                            : {}),
                         fieldMapping: updates.fieldMapping ? { ...src.fieldMapping, ...updates.fieldMapping } : src.fieldMapping,
                     };
                 });
@@ -2720,6 +2739,49 @@ const useAppStore = create((set, get) => {
                 `/lead-sources/google-sheets/spreadsheets/${encodeURIComponent(spreadsheetId)}/tabs${qs}`
             );
             return res?.data || { tabs: [], headers: [] };
+        },
+
+        fetchGoogleAdsWebhookConfig: async (customerId = null) => {
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            if (!isApiAuthEnabled()) {
+                return {
+                    customerId: resolvedTenant || 'cust-001',
+                    sourceKey: 'google_ads',
+                    webhookUrl: `${window.location.origin}/api/v1/ingest/google-ads/${encodeURIComponent(resolvedTenant || 'cust-001')}`,
+                    googleKey: 'gads_demo_key_9f8e7d6c5b4a',
+                    generated: false,
+                };
+            }
+            const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                : '';
+            const res = await apiRequest(`/lead-sources/google-ads/webhook-config${query}`);
+            if (res?.data?.generated) {
+                await get().fetchLeadSources(resolvedTenant);
+            }
+            return res?.data || null;
+        },
+
+        regenerateGoogleAdsWebhookKey: async (customerId = null) => {
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            if (!isApiAuthEnabled()) {
+                return {
+                    customerId: resolvedTenant || 'cust-001',
+                    sourceKey: 'google_ads',
+                    webhookUrl: `${window.location.origin}/api/v1/ingest/google-ads/${encodeURIComponent(resolvedTenant || 'cust-001')}`,
+                    googleKey: `gads_demo_${Date.now().toString(36)}`,
+                    regenerated: true,
+                };
+            }
+            const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                : '';
+            const res = await apiRequest(`/lead-sources/google-ads/regenerate-key${query}`, {
+                method: 'POST',
+                body: {},
+            });
+            await get().fetchLeadSources(resolvedTenant);
+            return res?.data || null;
         },
 
         updateLeadAutomationConfig: async (updates, customerId = null) => {

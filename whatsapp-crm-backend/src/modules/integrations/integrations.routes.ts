@@ -96,6 +96,12 @@ export function createLeadSourcesRouter(options: CreateIntegrationsRouterOptions
     const dto = metaConnectPageDtoSchema.parse(req.body);
     sendSuccess(res, await service.connectMetaPage(dto, getActor(req)));
   }));
+  router.get('/google-ads/webhook-config', asyncHandler(async (req, res) => {
+    sendSuccess(res, await service.getOrInitGoogleAdsWebhookConfig(getActor(req)));
+  }));
+  router.post('/google-ads/regenerate-key', asyncHandler(async (req, res) => {
+    sendSuccess(res, await service.regenerateGoogleAdsWebhookKey(getActor(req)));
+  }));
   router.post('/:sourceKey/test', asyncHandler(async (req, res) => {
     const { sourceKey } = sourceKeyParamsSchema.parse(req.params);
     sendSuccess(res, await service.testLeadSourceConnection(sourceKey, getActor(req)));

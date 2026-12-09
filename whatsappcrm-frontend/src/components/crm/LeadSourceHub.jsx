@@ -18,12 +18,19 @@ import {
     ChevronDown,
     ShieldCheck,
     KeyRound,
+    Eye,
+    EyeOff,
 } from 'lucide-react';
 import { FaFacebook, FaGoogle } from 'react-icons/fa';
 import { Link } from 'react-router-dom';
 import useAppStore, { getRolePath, normalizeRoleKey } from '../../store/useStore';
 import { apiRequest, isApiAuthEnabled } from '../../services/api';
-import { filterVisibleLeadSources } from '../../lib/leadSourceUtils';
+import {
+    filterVisibleLeadSources,
+    mergeDetectedSheetHeaders,
+    resolveGoogleSyncInterval,
+    consumeGoogleSheetsOAuthCallback,
+} from '../../lib/leadSourceUtils';
 import { toast } from '../ui/Toast';
 import DuplicateReviewModal from './DuplicateReviewModal';
 
@@ -102,6 +109,8 @@ const LeadSourceHub = ({
         fetchGoogleSpreadsheets,
         fetchGoogleSpreadsheetTabs,
         syncGoogleSheetsNow,
+        fetchGoogleAdsWebhookConfig,
+        regenerateGoogleAdsWebhookKey,
     } = useAppStore();
 
     const apiMode = isApiAuthEnabled();
@@ -139,6 +148,8 @@ const LeadSourceHub = ({
     const [gsSyncInterval, setGsSyncInterval] = useState(15);
     const [gsLoading, setGsLoading] = useState(false);
     const [showGsApiFallback, setShowGsApiFallback] = useState(false);
+    const [gadsConfig, setGadsConfig] = useState({ webhookUrl: '', googleKey: '', loading: false, regenerating: false });
+    const [showGadsKey, setShowGadsKey] = useState(false);
 
     // Simulated Incoming Lead Form
     const [targetCustomerId, setTargetCustomerId] = useState(defaultCustomerId);
@@ -175,6 +186,17 @@ const LeadSourceHub = ({
     const [duplicateReview, setDuplicateReview] = useState(null);
 
     useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const { connected, cleanedSearch } = consumeGoogleSheetsOAuthCallback(window.location.search);
+        if (!connected) return;
+        setActiveSourceId('google_sheets');
+        toast.success('Google account connected successfully!');
+        const nextUrl = `${window.location.pathname}${cleanedSearch}${window.location.hash || ''}`;
+        window.history.replaceState({}, '', nextUrl);
+        fetchLeadSources?.(targetCustomerId);
+    }, [targetCustomerId]);
+
+    useEffect(() => {
         if (activeSource) {
             setConfigDraft(activeSource.config || {});
             const rawMapping = activeSource.fieldMapping || {};
@@ -192,8 +214,35 @@ const LeadSourceHub = ({
                 pageId: rawMapping.pageId || rawMapping._pageId || '',
                 accessToken: '',
             });
+            if (activeSource.id === 'google_sheets') {
+                setGsSyncInterval(resolveGoogleSyncInterval(activeSource.metadata));
+            }
         }
     }, [activeSourceId, activeSource]);
+
+    useEffect(() => {
+        if (activeSource?.id !== 'google_ads' || !fetchGoogleAdsWebhookConfig) return;
+        let cancelled = false;
+        setGadsConfig((prev) => ({ ...prev, loading: true }));
+        fetchGoogleAdsWebhookConfig(targetCustomerId)
+            .then((cfg) => {
+                if (cancelled || !cfg) return;
+                setGadsConfig({
+                    webhookUrl: cfg.webhookUrl || '',
+                    googleKey: cfg.googleKey || '',
+                    loading: false,
+                    regenerating: false,
+                });
+            })
+            .catch((err) => {
+                if (cancelled) return;
+                setGadsConfig((prev) => ({ ...prev, loading: false }));
+                toast.error(err?.message || 'Failed to load Google Ads webhook configuration.');
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [activeSource?.id, targetCustomerId, fetchGoogleAdsWebhookConfig]);
 
     const handleSaveConfig = async (e) => {
         e.preventDefault();
@@ -219,10 +268,6 @@ const LeadSourceHub = ({
                             credsPayload.sheetName = nextMapping._sheetName;
                         }
                     }
-                } else if (activeSource.id === 'google_ads') {
-                    if (credentialsDraft.webhookKey.trim()) {
-                        credsPayload.webhookKey = credentialsDraft.webhookKey.trim();
-                    }
                 } else if (activeSource.id === 'meta_ads') {
                     if (credentialsDraft.pageId.trim()) {
                         nextMapping.pageId = credentialsDraft.pageId.trim();
@@ -236,11 +281,18 @@ const LeadSourceHub = ({
                 }
 
                 const hasSecret = Object.keys(credsPayload).length > 0;
+                const nextMetadata = activeSource.id === 'google_sheets'
+                    ? {
+                        ...(activeSource.metadata && typeof activeSource.metadata === 'object' ? activeSource.metadata : {}),
+                        syncIntervalMinutes: gsSyncInterval,
+                    }
+                    : undefined;
                 await updateLeadSource(
                     activeSource.id,
                     {
                         ...(hasSecret ? { credentials: credsPayload, connected: true, enabled: true } : {}),
                         fieldMapping: nextMapping,
+                        ...(nextMetadata !== undefined ? { metadata: nextMetadata } : {}),
                     },
                     targetCustomerId
                 );
@@ -712,6 +764,9 @@ const LeadSourceHub = ({
                                                                     if (meta.selectedTab) {
                                                                         setCredentialsDraft((prev) => ({ ...prev, sheetName: meta.selectedTab }));
                                                                     }
+                                                                    if (Array.isArray(meta.headers) && meta.headers.length > 0) {
+                                                                        setMappingDraft((prev) => mergeDetectedSheetHeaders(prev, meta.headers));
+                                                                    }
                                                                 } catch (err) {
                                                                     toast.error(err?.message || 'Failed to load worksheet tabs.');
                                                                 }
@@ -731,7 +786,24 @@ const LeadSourceHub = ({
                                                     </label>
                                                     <select
                                                         value={credentialsDraft.sheetName}
-                                                        onChange={(e) => setCredentialsDraft((prev) => ({ ...prev, sheetName: e.target.value }))}
+                                                        onChange={async (e) => {
+                                                            const nextTab = e.target.value;
+                                                            setCredentialsDraft((prev) => ({ ...prev, sheetName: nextTab }));
+                                                            if (credentialsDraft.spreadsheetId && nextTab) {
+                                                                try {
+                                                                    const meta = await fetchGoogleSpreadsheetTabs(
+                                                                        credentialsDraft.spreadsheetId,
+                                                                        nextTab,
+                                                                        targetCustomerId
+                                                                    );
+                                                                    if (Array.isArray(meta.headers) && meta.headers.length > 0) {
+                                                                        setMappingDraft((prev) => mergeDetectedSheetHeaders(prev, meta.headers));
+                                                                    }
+                                                                } catch (err) {
+                                                                    toast.error(err?.message || 'Failed to load worksheet headers.');
+                                                                }
+                                                            }
+                                                        }}
                                                         className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-2 text-xs text-white"
                                                     >
                                                         {gsTabs.length > 0 ? (
@@ -830,22 +902,35 @@ const LeadSourceHub = ({
 
                                 {activeSource.id === 'google_ads' && (
                                     <div className="space-y-3">
+                                        <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-xs text-slate-200 space-y-1">
+                                            <p className="font-bold text-indigo-200">
+                                                Google Ads Lead Form Webhook Setup
+                                            </p>
+                                            <ol className="list-decimal list-inside space-y-0.5 text-[11px] text-slate-300">
+                                                <li>In Google Ads, open your campaign → <strong>Assets</strong> → <strong>Lead form</strong> → <strong>Export leads from Google Ads</strong> → <strong>Webhook integration</strong>.</li>
+                                                <li>Paste the <strong>CRM Webhook URL</strong> below into the Google Ads <strong>Webhook URL</strong> field.</li>
+                                                <li>Paste the <strong>Google Key (google_key)</strong> below into the Google Ads <strong>Key</strong> field.</li>
+                                                <li>Use <strong>Send test data</strong> in Google Ads or click <strong>Test Connection</strong> below to verify leads flow into Shared Leads.</li>
+                                            </ol>
+                                        </div>
+
                                         <div className="space-y-1">
                                             <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
-                                                Workspace Lead Form Webhook URL
+                                                CRM Webhook URL (Copy into Google Ads)
                                             </label>
                                             <div className="flex items-center gap-2">
                                                 <input
                                                     type="text"
                                                     readOnly
-                                                    value={googleAdsWebhookUrl}
+                                                    value={gadsConfig.webhookUrl || googleAdsWebhookUrl}
                                                     className="flex-1 min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-indigo-300"
                                                 />
                                                 <button
                                                     type="button"
                                                     onClick={() => {
-                                                        navigator.clipboard.writeText(googleAdsWebhookUrl);
-                                                        toast.success('Google Ads Webhook URL copied.');
+                                                        const url = gadsConfig.webhookUrl || googleAdsWebhookUrl;
+                                                        navigator.clipboard?.writeText(url);
+                                                        toast.success('CRM Webhook URL copied.');
                                                     }}
                                                     className="min-h-[40px] px-3.5 rounded-xl bg-[#111318] border border-[#2D333B] hover:border-[#8B5CF6] text-xs font-bold text-slate-200 flex items-center gap-1.5 shrink-0"
                                                 >
@@ -854,39 +939,80 @@ const LeadSourceHub = ({
                                                 </button>
                                             </div>
                                         </div>
+
                                         <div className="space-y-1">
                                             <label htmlFor="cred-gads-key" className="text-[10px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
                                                 <KeyRound size={11} />
-                                                <span>Google Ads Webhook Key (google_key)</span>
+                                                <span>Unique Google Key (google_key)</span>
                                             </label>
-                                            <div className="flex items-center gap-2">
+                                            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                                                 <input
                                                     id="cred-gads-key"
-                                                    type="password"
-                                                    value={credentialsDraft.webhookKey}
-                                                    onChange={(e) =>
-                                                        setCredentialsDraft((prev) => ({ ...prev, webhookKey: e.target.value }))
-                                                    }
-                                                    placeholder={
-                                                        activeSource.hasCredentials
-                                                            ? '•••••••• (encrypted in DB — enter new key to rotate)'
-                                                            : 'Enter exact google_key configured in Google Ads Lead Form'
-                                                    }
-                                                    className="flex-1 min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
+                                                    type={showGadsKey ? 'text' : 'password'}
+                                                    readOnly
+                                                    value={gadsConfig.loading ? 'Loading...' : (gadsConfig.googleKey || '')}
+                                                    placeholder={gadsConfig.loading ? 'Generating secure key...' : 'No key generated'}
+                                                    className="flex-1 min-w-[180px] min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-emerald-300 focus:outline-none"
                                                 />
                                                 <button
                                                     type="button"
-                                                    onClick={() => {
-                                                        const generated = `gads_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-6)}`;
-                                                        setCredentialsDraft((prev) => ({ ...prev, webhookKey: generated }));
-                                                        navigator.clipboard?.writeText(generated);
-                                                        toast.success('Generated & copied new Google Ads key. Click Save Configuration to store.');
-                                                    }}
-                                                    className="min-h-[40px] px-3 rounded-xl bg-[#111318] border border-[#2D333B] hover:border-emerald-500 text-xs font-bold text-emerald-300 shrink-0"
+                                                    onClick={() => setShowGadsKey((prev) => !prev)}
+                                                    title={showGadsKey ? 'Hide Google Key' : 'Show Google Key'}
+                                                    className="min-h-[40px] px-3 rounded-xl bg-[#111318] border border-[#2D333B] hover:border-[#8B5CF6] text-xs font-bold text-slate-200 flex items-center gap-1 shrink-0"
                                                 >
-                                                    Generate Key
+                                                    {showGadsKey ? <EyeOff size={13} /> : <Eye size={13} />}
+                                                    <span>{showGadsKey ? 'Hide' : 'Show'}</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={!gadsConfig.googleKey || gadsConfig.loading}
+                                                    onClick={() => {
+                                                        if (!gadsConfig.googleKey) return;
+                                                        navigator.clipboard?.writeText(gadsConfig.googleKey);
+                                                        toast.success('Google Key copied.');
+                                                    }}
+                                                    className="min-h-[40px] px-3.5 rounded-xl bg-[#111318] border border-[#2D333B] hover:border-[#8B5CF6] text-xs font-bold text-slate-200 flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                                                >
+                                                    <Copy size={13} />
+                                                    <span>Copy</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={gadsConfig.loading || gadsConfig.regenerating}
+                                                    onClick={async () => {
+                                                        const confirmed = window.confirm(
+                                                            'Regenerating the Google Key will immediately invalidate the previous key. You must update the Key field inside your Google Ads Lead Form webhook settings after regenerating. Continue?'
+                                                        );
+                                                        if (!confirmed) return;
+                                                        setGadsConfig((prev) => ({ ...prev, regenerating: true }));
+                                                        try {
+                                                            const next = await regenerateGoogleAdsWebhookKey(targetCustomerId);
+                                                            if (next) {
+                                                                setGadsConfig({
+                                                                    webhookUrl: next.webhookUrl || gadsConfig.webhookUrl,
+                                                                    googleKey: next.googleKey || '',
+                                                                    loading: false,
+                                                                    regenerating: false,
+                                                                });
+                                                                if (next.googleKey) {
+                                                                    navigator.clipboard?.writeText(next.googleKey);
+                                                                }
+                                                                toast.warning('Google Key regenerated & copied. Update your Google Ads Lead Form webhook settings immediately.');
+                                                            }
+                                                        } catch (err) {
+                                                            setGadsConfig((prev) => ({ ...prev, regenerating: false }));
+                                                            toast.error(err?.message || 'Failed to regenerate Google Ads key.');
+                                                        }
+                                                    }}
+                                                    className="min-h-[40px] px-3 rounded-xl bg-amber-500/15 border border-amber-500/30 hover:bg-amber-500/25 text-xs font-bold text-amber-300 shrink-0 disabled:opacity-50"
+                                                >
+                                                    {gadsConfig.regenerating ? 'Regenerating...' : 'Regenerate Key'}
                                                 </button>
                                             </div>
+                                            <p className="text-[11px] text-amber-300/90 flex items-center gap-1 pt-0.5">
+                                                <AlertCircle size={12} className="shrink-0" />
+                                                <span>Regenerating the key invalidates the old key — update your Google Ads Lead Form webhook settings if you regenerate it.</span>
+                                            </p>
                                         </div>
                                     </div>
                                 )}

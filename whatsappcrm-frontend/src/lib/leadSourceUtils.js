@@ -84,3 +84,46 @@ export function filterVisibleLeadSources(sources = []) {
     );
 }
 
+export function mergeDetectedSheetHeaders(existingMapping = {}, headers = []) {
+    const nextMapping = { ...(existingMapping && typeof existingMapping === 'object' ? existingMapping : {}) };
+    if (!Array.isArray(headers)) return nextMapping;
+
+    for (const rawHeader of headers) {
+        const header = typeof rawHeader === 'string' ? rawHeader.trim() : '';
+        if (!header || Object.prototype.hasOwnProperty.call(nextMapping, header)) continue;
+
+        if (/phone|mobile|whatsapp|contact/i.test(header)) {
+            nextMapping[header] = 'phone';
+        } else if (/email|mail/i.test(header)) {
+            nextMapping[header] = 'email';
+        } else if (/country|region|nation/i.test(header)) {
+            nextMapping[header] = 'country';
+        } else if (/name|full_name|customer/i.test(header)) {
+            nextMapping[header] = 'name';
+        } else {
+            nextMapping[header] = 'ignore';
+        }
+    }
+
+    return nextMapping;
+}
+
+export function resolveGoogleSyncInterval(metadata) {
+    const candidate = Number(metadata?.syncIntervalMinutes);
+    return [5, 15, 60].includes(candidate) ? candidate : 15;
+}
+
+export function consumeGoogleSheetsOAuthCallback(search = '') {
+    const params = new URLSearchParams(typeof search === 'string' ? search : '');
+    if (params.get('googleSheets') !== 'connected') {
+        return { connected: false, cleanedSearch: typeof search === 'string' ? search : '' };
+    }
+    params.delete('googleSheets');
+    const serialized = params.toString();
+    return {
+        connected: true,
+        cleanedSearch: serialized ? `?${serialized}` : '',
+    };
+}
+
+

@@ -1069,6 +1069,110 @@ export class IntegrationsService {
     return { tenantsProcessed, totalImported };
   }
 
+  private buildGoogleAdsWebhookUrl(customerId: string): string {
+    return `${this.env.APP_PUBLIC_URL.replace(/\/+$/, '')}${this.env.API_PREFIX}/ingest/google-ads/${encodeURIComponent(customerId)}`;
+  }
+
+  private generateGoogleAdsKey(): string {
+    return `gads_${crypto.randomBytes(24).toString('base64url')}`;
+  }
+
+  async getOrInitGoogleAdsWebhookConfig(actor: IntegrationActorContext) {
+    const prisma = this.getPrisma();
+    const customerId = this.requireCustomerId(actor);
+    const existing = await prisma.leadSource.findUnique({
+      where: { customerId_sourceKey: { customerId, sourceKey: 'google_ads' } },
+    });
+
+    if (existing?.credentialsEncrypted) {
+      const creds = this.decryptSourceCredentials(existing.credentialsEncrypted);
+      const existingKey = String(creds.webhookKey || '').trim();
+      if (existingKey) {
+        return {
+          customerId,
+          sourceKey: 'google_ads',
+          webhookUrl: this.buildGoogleAdsWebhookUrl(customerId),
+          googleKey: existingKey,
+          enabled: existing.enabled,
+          connected: existing.connected,
+          lastTestStatus: existing.lastTestStatus,
+          lastSyncAt: existing.lastSyncAt,
+          generated: false,
+        };
+      }
+    }
+
+    const googleKey = this.generateGoogleAdsKey();
+    const encryptedCreds = {
+      encrypted: encryptSecret(JSON.stringify({ webhookKey: googleKey }), this.env),
+    } as Prisma.InputJsonValue;
+
+    const saved = await prisma.leadSource.upsert({
+      where: { customerId_sourceKey: { customerId, sourceKey: 'google_ads' } },
+      update: {
+        connected: true,
+        credentialsEncrypted: encryptedCreds,
+      },
+      create: {
+        customerId,
+        sourceKey: 'google_ads',
+        name: 'Google Ads',
+        connected: true,
+        enabled: true,
+        credentialsEncrypted: encryptedCreds,
+      },
+    });
+
+    return {
+      customerId,
+      sourceKey: 'google_ads',
+      webhookUrl: this.buildGoogleAdsWebhookUrl(customerId),
+      googleKey,
+      enabled: saved.enabled,
+      connected: saved.connected,
+      lastTestStatus: saved.lastTestStatus,
+      lastSyncAt: saved.lastSyncAt,
+      generated: true,
+    };
+  }
+
+  async regenerateGoogleAdsWebhookKey(actor: IntegrationActorContext) {
+    const prisma = this.getPrisma();
+    const customerId = this.requireCustomerId(actor);
+    const googleKey = this.generateGoogleAdsKey();
+    const encryptedCreds = {
+      encrypted: encryptSecret(JSON.stringify({ webhookKey: googleKey }), this.env),
+    } as Prisma.InputJsonValue;
+
+    const saved = await prisma.leadSource.upsert({
+      where: { customerId_sourceKey: { customerId, sourceKey: 'google_ads' } },
+      update: {
+        connected: true,
+        credentialsEncrypted: encryptedCreds,
+      },
+      create: {
+        customerId,
+        sourceKey: 'google_ads',
+        name: 'Google Ads',
+        connected: true,
+        enabled: true,
+        credentialsEncrypted: encryptedCreds,
+      },
+    });
+
+    return {
+      customerId,
+      sourceKey: 'google_ads',
+      webhookUrl: this.buildGoogleAdsWebhookUrl(customerId),
+      googleKey,
+      enabled: saved.enabled,
+      connected: saved.connected,
+      lastTestStatus: saved.lastTestStatus,
+      lastSyncAt: saved.lastSyncAt,
+      regenerated: true,
+    };
+  }
+
   async testLeadSourceConnection(sourceKey: string, actor: IntegrationActorContext) {
     const prisma = this.getPrisma();
     const customerId = this.requireCustomerId(actor);
