@@ -32,17 +32,17 @@ export const phonesMatch = (a, b) => {
  * Strictly tenant-scoped when customerId is passed so matching phones across workspaces never collide.
  */
 export const detectDuplicateLead = (
-    { email, phone, excludeLeadId = null, customerId = null },
+    { email, phone, excludeLeadId = null, customerId = null, sharedLeadsPool = true },
     leads = [],
     contacts = []
 ) => {
     const targetEmail = normalizeEmail(email);
 
     const matchedLead = leads.find((item) => {
-        if (customerId && item.customerId && item.customerId !== customerId) return false;
+        if (!sharedLeadsPool && customerId && item.customerId && item.customerId !== customerId) return false;
         if (excludeLeadId != null && String(item.id) === String(excludeLeadId)) return false;
         const emailHit = Boolean(targetEmail && normalizeEmail(item.email) === targetEmail);
-        const phoneHit = phonesMatch(phone, item.phone);
+        const phoneHit = phonesMatch(phone, item.phoneNormalized || item.phone);
         return emailHit || phoneHit;
     });
 

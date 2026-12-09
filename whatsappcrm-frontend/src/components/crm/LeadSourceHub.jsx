@@ -277,7 +277,19 @@ const LeadSourceHub = ({
             return;
         }
         if (isApiAuthEnabled()) {
-            toast.info('Save your configuration to persist webhook & field mapping credentials.');
+            setTestingId(activeSource.id);
+            try {
+                const res = await testLeadSourceConnection(activeSource.id, targetCustomerId);
+                if (res?.ok === false) {
+                    toast.error(res?.message || `${activeSource.name} connection check failed.`);
+                } else {
+                    toast.success(res?.message || `${activeSource.name} connection verified.`);
+                }
+            } catch (err) {
+                toast.error(err?.message || `Failed to test ${activeSource.name} connection`);
+            } finally {
+                setTestingId(null);
+            }
             return;
         }
         setTestingId(activeSource.id);
@@ -688,20 +700,34 @@ const LeadSourceHub = ({
                                                 <KeyRound size={11} />
                                                 <span>Google Ads Webhook Key (google_key)</span>
                                             </label>
-                                            <input
-                                                id="cred-gads-key"
-                                                type="password"
-                                                value={credentialsDraft.webhookKey}
-                                                onChange={(e) =>
-                                                    setCredentialsDraft((prev) => ({ ...prev, webhookKey: e.target.value }))
-                                                }
-                                                placeholder={
-                                                    activeSource.hasCredentials
-                                                        ? '•••••••• (encrypted in DB — enter new key to rotate)'
-                                                        : 'Enter exact google_key configured in Google Ads Lead Form'
-                                                }
-                                                className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
-                                            />
+                                            <div className="flex items-center gap-2">
+                                                <input
+                                                    id="cred-gads-key"
+                                                    type="password"
+                                                    value={credentialsDraft.webhookKey}
+                                                    onChange={(e) =>
+                                                        setCredentialsDraft((prev) => ({ ...prev, webhookKey: e.target.value }))
+                                                    }
+                                                    placeholder={
+                                                        activeSource.hasCredentials
+                                                            ? '•••••••• (encrypted in DB — enter new key to rotate)'
+                                                            : 'Enter exact google_key configured in Google Ads Lead Form'
+                                                    }
+                                                    className="flex-1 min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const generated = `gads_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-6)}`;
+                                                        setCredentialsDraft((prev) => ({ ...prev, webhookKey: generated }));
+                                                        navigator.clipboard?.writeText(generated);
+                                                        toast.success('Generated & copied new Google Ads key. Click Save Configuration to store.');
+                                                    }}
+                                                    className="min-h-[40px] px-3 rounded-xl bg-[#111318] border border-[#2D333B] hover:border-emerald-500 text-xs font-bold text-emerald-300 shrink-0"
+                                                >
+                                                    Generate Key
+                                                </button>
+                                            </div>
                                         </div>
                                     </div>
                                 )}

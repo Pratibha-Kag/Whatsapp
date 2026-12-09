@@ -54,9 +54,11 @@ const ExternalConfigModal = ({
         const errs = {};
         if (!form.softwareName.trim()) errs.softwareName = 'Software display name is required.';
         if (!form.apiEndpoint.trim() || !/^https?:\/\//i.test(form.apiEndpoint.trim())) {
-            errs.apiEndpoint = 'Enter a valid demo URL starting with https:// or http://.';
+            errs.apiEndpoint = 'Enter a valid URL starting with https:// or http://.';
         }
-        if (!form.apiKey.trim()) errs.apiKey = 'Dummy API key is required.';
+        if (!form.apiKey.trim() && !integration.hasApiKey && !integration.hasCredentials) {
+            errs.apiKey = 'API key is required.';
+        }
         setErrors(errs);
         return Object.keys(errs).length === 0;
     };
@@ -68,14 +70,18 @@ const ExternalConfigModal = ({
         }
         setIsTesting(true);
         setTestFeedback(null);
-        await new Promise((resolve) => setTimeout(resolve, 400));
-        const res = onTestConnection(integration.id, simulateFailTest);
-        setIsTesting(false);
-        setTestFeedback(
-            res?.ok
-                ? { ok: true, message: `Connection succeeded for ${form.softwareName} (Demo 200 OK).` }
-                : { ok: false, message: 'Simulated connection failed: invalid demo token or timeout (401).' }
-        );
+        try {
+            const res = await onTestConnection(integration.id, simulateFailTest);
+            setTestFeedback(
+                res?.ok
+                    ? { ok: true, message: res?.message || `Connection succeeded for ${form.softwareName}.` }
+                    : { ok: false, message: res?.message || 'Connection test failed.' }
+            );
+        } catch (err) {
+            setTestFeedback({ ok: false, message: err?.message || 'Connection test failed.' });
+        } finally {
+            setIsTesting(false);
+        }
     };
 
     const handleSaveSubmit = (e) => {
@@ -87,11 +93,16 @@ const ExternalConfigModal = ({
         onSave(integration.id, {
             softwareName: form.softwareName.trim(),
             apiEndpoint: form.apiEndpoint.trim(),
-            apiKey: form.apiKey.trim(),
+            ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
             authType: form.authType,
             customerMapping: form.customerMapping,
             appointmentMapping: form.appointmentMapping,
             paymentMapping: form.paymentMapping,
+            mappings: {
+                customer: form.customerMapping,
+                appointment: form.appointmentMapping,
+                payment: form.paymentMapping,
+            },
             syncPreferences: form.syncPreferences,
         });
     };
@@ -111,7 +122,7 @@ const ExternalConfigModal = ({
                             Configure {integration.softwareName}
                         </h3>
                         <p className="text-xs text-slate-400 mt-0.5 leading-relaxed break-words">
-                            Workspace: {customerName} • Demo Settings &amp; Field Mapping
+                            Workspace: {customerName} • Settings &amp; Field Mapping
                         </p>
                     </div>
                     <button

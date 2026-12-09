@@ -321,6 +321,7 @@ model User {
   role                  Role                @relation(fields: [roleId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   refreshTokens         RefreshToken[]
   assignedLeads         Lead[]              @relation("LeadAssignedUser")
+  createdLeads          Lead[]              @relation("LeadCreatedByUser")
   leadNotes             LeadNote[]
   assignedContacts      Contact[]           @relation("ContactAssignedUser")
   assignedConversations Conversation[]      @relation("ConversationAssignedUser")
@@ -376,28 +377,39 @@ model AuditLog {
 // ============================================================================
 
 model Lead {
-  id                 String        @id @default(uuid()) @db.Uuid
-  customerId         String        @db.Uuid
-  assignedTo         String?       @db.Uuid
-  legacyCode         Int?
-  companyName        String?       @db.VarChar(191)
-  name               String        @db.VarChar(191)
-  phone              String        @db.VarChar(32)
-  email              String?       @db.VarChar(191)
-  country            String?       @db.VarChar(64)
-  interestedCountry  String?       @db.VarChar(64)
-  consentStatus      ConsentStatus @default(Consent_Pending)
-  consentDate        DateTime?
-  source             String        @db.VarChar(64)
-  stage              LeadStage     @default(New)
-  lastConversationAt DateTime?
-  nextFollowupAt     DateTime?
-  createdAt          DateTime      @default(now())
-  updatedAt          DateTime      @updatedAt
-  deletedAt          DateTime?
+  id                   String        @id @default(uuid()) @db.Uuid
+  customerId           String?       @db.Uuid
+  assignedTo           String?       @db.Uuid
+  createdByUserId      String?       @db.Uuid
+  leadSourceId         String?       @db.Uuid
+  legacyCode           Int?
+  companyName          String?       @db.VarChar(191)
+  name                 String        @db.VarChar(191)
+  phone                String        @db.VarChar(32)
+  phoneNormalized      String?       @db.VarChar(32)
+  email                String?       @db.VarChar(191)
+  country              String?       @db.VarChar(64)
+  interestedCountry    String?       @db.VarChar(64)
+  consentStatus        ConsentStatus @default(Consent_Pending)
+  consentDate          DateTime?
+  source               String        @db.VarChar(64)
+  externalLeadId       String?       @db.VarChar(128)
+  externalCampaignId   String?       @db.VarChar(128)
+  externalCampaignName String?       @db.VarChar(191)
+  externalAdId         String?       @db.VarChar(128)
+  externalFormId       String?       @db.VarChar(128)
+  attributionMeta      Json?
+  stage                LeadStage     @default(New)
+  lastConversationAt   DateTime?
+  nextFollowupAt       DateTime?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+  deletedAt            DateTime?
 
-  customer      Customer       @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  customer      Customer?      @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   assignedUser  User?          @relation("LeadAssignedUser", fields: [assignedTo], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  createdByUser User?          @relation("LeadCreatedByUser", fields: [createdByUserId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  leadSource    LeadSource?    @relation(fields: [leadSourceId], references: [id], onDelete: SetNull, onUpdate: Cascade)
   notes         LeadNote[]
   contacts      Contact[]
   conversations Conversation[]
@@ -406,19 +418,23 @@ model Lead {
   @@index([customerId, email])
   @@index([customerId, stage, deletedAt])
   @@index([customerId, assignedTo])
+  @@index([phoneNormalized, deletedAt])
+  @@index([createdByUserId])
+  @@index([createdAt])
+  @@index([externalCampaignId])
 }
 
 model LeadNote {
   id         String   @id @default(uuid()) @db.Uuid
-  customerId String   @db.Uuid
+  customerId String?  @db.Uuid
   leadId     String   @db.Uuid
   userId     String   @db.Uuid
   content    String   @db.Text
   createdAt  DateTime @default(now())
 
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  lead     Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade, onUpdate: Cascade)
-  user     User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  lead     Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  user     User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
   @@index([customerId, leadId, createdAt])
 }
@@ -910,6 +926,7 @@ model LeadSource {
   updatedAt            DateTime  @updatedAt
 
   customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  leads    Lead[]
 
   @@unique([customerId, sourceKey])
 }
@@ -957,7 +974,7 @@ model ExternalIntegration {
 model ExternalSyncLog {
   id               String   @id @default(uuid()) @db.Uuid
   customerId       String   @db.Uuid
-  integrationId    String   @db.Uuid
+  integrationId    String?  @db.Uuid
   action           String   @db.VarChar(64)
   recordsProcessed Int      @default(0)
   successRecords   Int      @default(0)
@@ -966,8 +983,8 @@ model ExternalSyncLog {
   message          String?  @db.Text
   createdAt        DateTime @default(now())
 
-  customer    Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  integration ExternalIntegration @relation(fields: [integrationId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  customer    Customer             @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  integration ExternalIntegration? @relation(fields: [integrationId], references: [id], onDelete: SetNull, onUpdate: Cascade)
 
   @@index([customerId, integrationId, createdAt])
 }
@@ -1102,7 +1119,7 @@ model Notification {
 
 model ImportExportJob {
   id            String    @id @default(uuid()) @db.Uuid
-  customerId    String    @db.Uuid
+  customerId    String?   @db.Uuid
   userId        String    @db.Uuid
   jobType       String    @db.VarChar(32)
   module        String    @db.VarChar(64)
@@ -1115,8 +1132,8 @@ model ImportExportJob {
   createdAt     DateTime  @default(now())
   completedAt   DateTime?
 
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  user     User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  user     User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
   @@index([customerId, createdAt])
 }

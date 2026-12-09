@@ -3,6 +3,7 @@ import { UnauthorizedError } from '../../common/errors/AppError';
 import { sendSuccess } from '../../common/responses/apiResponse';
 import {
   assignLeadDtoSchema,
+  bulkImportLeadsDtoSchema,
   createLeadDtoSchema,
   createLeadNoteDtoSchema,
   leadIdParamsSchema,
@@ -20,7 +21,7 @@ function getLeadActor(req: Request): LeadActorContext {
     userId: req.user.userId,
     role: req.user.role,
     dashboardTier: req.user.dashboardTier,
-    tenantCustomerId: req.tenantCustomerId ?? null,
+    tenantCustomerId: req.tenantCustomerId ?? req.user.customerId ?? null,
     ipAddress: req.ip,
     userAgent: req.get('user-agent') ?? undefined,
   };
@@ -43,11 +44,25 @@ export class LeadsController {
     sendSuccess(res, created, 201);
   };
 
+  bulkImport = async (req: Request, res: Response): Promise<void> => {
+    const actor = getLeadActor(req);
+    const dto = bulkImportLeadsDtoSchema.parse(req.body);
+    const summary = await this.leadsService.bulkImport(dto, actor);
+    sendSuccess(res, summary, 201);
+  };
+
   update = async (req: Request, res: Response): Promise<void> => {
     const actor = getLeadActor(req);
     const { id } = leadIdParamsSchema.parse(req.params);
     const dto = updateLeadDtoSchema.parse(req.body);
     const updated = await this.leadsService.update(id, dto, actor);
+    sendSuccess(res, updated);
+  };
+
+  claim = async (req: Request, res: Response): Promise<void> => {
+    const actor = getLeadActor(req);
+    const { id } = leadIdParamsSchema.parse(req.params);
+    const updated = await this.leadsService.claim(id, actor);
     sendSuccess(res, updated);
   };
 

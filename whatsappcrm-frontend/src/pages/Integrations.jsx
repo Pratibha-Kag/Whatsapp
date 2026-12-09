@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Facebook, MessageCircle, Instagram, Link2, Send, QrCode, Sliders, ShieldCheck, Copy, Check, ExternalLink, X, RefreshCw } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import useWhatsAppStore from '../store/useWhatsAppStore';
@@ -10,18 +10,25 @@ import WhatsAppDisconnectModal from '../components/whatsapp/WhatsAppDisconnectMo
 import { toast } from '../components/ui/Toast';
 
 const Integrations = () => {
-    const { role, user, selectedAccount } = useAppStore();
+    const { role, user, selectedAccount, customers = [], fetchCustomers } = useAppStore();
     const {
         getAccountForCustomer,
+        fetchInboxData,
         connectAccount,
         disconnectAccount,
         setIsConnectModalOpen,
         setIsDisconnectModalOpen,
     } = useWhatsAppStore();
     const apiMode = isApiAuthEnabled();
-    const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, 'cust-001', user);
+    const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, customers[0]?.id || 'cust-001', user);
     const waAccount = getAccountForCustomer(scopedTenantId);
     const waConnected = Boolean(waAccount?.connected);
+
+    useEffect(() => {
+        if (!apiMode) return;
+        fetchInboxData().catch(() => {});
+        fetchCustomers().catch(() => {});
+    }, [apiMode, fetchInboxData, fetchCustomers]);
 
     // Telegram Bot State (F5: TG-1 to TG-4)
     const [tgConnected, setTgConnected] = useState(true);

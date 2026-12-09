@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { Send, MapPin, Phone, Mail, Loader2, CheckCircle2 } from 'lucide-react';
 import useAppStore from '../../store/useStore';
+import { apiRequest, isApiAuthEnabled } from '../../services/api';
 
 const ContactPage = () => {
     const { addCrmLead } = useAppStore();
@@ -22,18 +23,32 @@ const ContactPage = () => {
         e.preventDefault();
         setStatus('loading');
         try {
-            await new Promise(resolve => setTimeout(resolve, 350));
-            addCrmLead({
-                customerId: 'cust-001',
-                name: formData.name,
-                phone: formData.phone,
-                email: formData.email,
-                country: formData.interested_country || 'Global',
-                qualification: formData.service_interest || 'Website Inquiry',
-                source: 'Website',
-                stage: 'New',
-                consentStatus: 'Opted In',
-            }, { forceCreate: true });
+            if (isApiAuthEnabled()) {
+                await apiRequest('/ingest/public-lead', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        name: formData.name,
+                        phone: formData.phone,
+                        email: formData.email || undefined,
+                        country: formData.interested_country || undefined,
+                        notes: formData.service_interest || undefined,
+                        source: 'Website',
+                    }),
+                });
+            } else {
+                await new Promise(resolve => setTimeout(resolve, 350));
+                addCrmLead({
+                    customerId: 'cust-001',
+                    name: formData.name,
+                    phone: formData.phone,
+                    email: formData.email,
+                    country: formData.interested_country || 'Global',
+                    qualification: formData.service_interest || 'Website Inquiry',
+                    source: 'Website',
+                    stage: 'New',
+                    consentStatus: 'Opted In',
+                }, { forceCreate: true });
+            }
             setStatus('success');
             setFormData({ name: '', phone: '', email: '', interested_country: '', service_interest: '' });
             setTimeout(() => setStatus('idle'), 5000);

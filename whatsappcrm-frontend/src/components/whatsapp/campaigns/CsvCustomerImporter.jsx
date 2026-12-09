@@ -5,6 +5,10 @@ import {
 } from 'lucide-react';
 import { sampleCsvDownloadText } from '../../../mock/whatsapp/mockWhatsAppAudiences';
 import useWhatsAppAudienceStore from '../../../store/useWhatsAppAudienceStore';
+import useAppStore from '../../../store/useStore';
+import { resolveScopedCustomerId } from '../../../lib/crmUtils';
+import { parseSpreadsheetFile } from '../../../lib/spreadsheetParser';
+import { toast } from '../../ui/Toast';
 
 /**
  * Native CSV Parser supporting quoted fields with commas and newlines
@@ -73,6 +77,8 @@ const isValidDOB = (dob) => {
 
 const CsvCustomerImporter = ({ onImportSuccess, className = '' }) => {
     const { addBulkCustomers } = useWhatsAppAudienceStore();
+    const { role, user, selectedAccount } = useAppStore();
+    const scopedCustomerId = resolveScopedCustomerId(role, selectedAccount, 'All', user);
     const fileInputRef = useRef(null);
 
     const [isDragging, setIsDragging] = useState(false);
@@ -244,28 +250,31 @@ const CsvCustomerImporter = ({ onImportSuccess, className = '' }) => {
         });
     };
 
+    const handleParsedFile = async (file) => {
+        if (!file) return;
+        try {
+            setExcelNotice(null);
+            const { headers, rows, fileType: parsedType } = await parseSpreadsheetFile(file);
+            setFileName(file.name);
+            setFileType(parsedType || 'csv');
+            setImportFinished(false);
+            setRawHeaders(headers);
+            setRawRows(rows);
+            const autoMapped = autoMapColumns(headers);
+            setMappings(autoMapped);
+            setIsParsed(true);
+            validateRows(rows, headers, autoMapped);
+        } catch (err) {
+            toast.error(err?.message || 'Failed to parse file.');
+            setIsParsed(false);
+            if (fileInputRef.current) fileInputRef.current.value = '';
+        }
+    };
+
     const handleFileChange = (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
-
-        const isExcel = file.name.endsWith('.xlsx') || file.name.endsWith('.xls');
-
-        if (isExcel) {
-            setExcelNotice(file.name);
-            setIsParsed(false);
-            if (fileInputRef.current) fileInputRef.current.value = '';
-        } else {
-            setExcelNotice(null);
-            // Native CSV browser-side FileReader
-            const reader = new FileReader();
-            reader.onload = (event) => {
-                const text = event.target?.result;
-                if (typeof text === 'string') {
-                    processCSVData(text, file.name, 'csv');
-                }
-            };
-            reader.readAsText(file);
-        }
+        handleParsedFile(file);
     };
 
     const handleDragOver = (e) => {
@@ -282,22 +291,7 @@ const CsvCustomerImporter = ({ onImportSuccess, className = '' }) => {
         setIsDragging(false);
         const file = e.dataTransfer.files?.[0];
         if (!file) return;
-
-        const isExcel = file.name.endsWith('.xlsx') || file.name.endsWith('.xls');
-        if (isExcel) {
-            setExcelNotice(file.name);
-            setIsParsed(false);
-        } else {
-            setExcelNotice(null);
-            const reader = new FileReader();
-            reader.onload = (event) => {
-                const text = event.target?.result;
-                if (typeof text === 'string') {
-                    processCSVData(text, file.name, 'csv');
-                }
-            };
-            reader.readAsText(file);
-        }
+        handleParsedFile(file);
     };
 
     const handleMappingChange = (field, selectedHeader) => {
@@ -306,19 +300,21 @@ const CsvCustomerImporter = ({ onImportSuccess, className = '' }) => {
         validateRows(rawRows, rawHeaders, updatedMappings);
     };
 
-    const handleConfirmImport = () => {
+    const handleConfirmImport = async () => {
         setIsProcessing(true);
         const validItems = validatedRecords.filter(r => r.isValid);
-
-        setTimeout(() => {
-            const count = addBulkCustomers(validItems, 'CSV_IMPORT');
-            setIsProcessing(false);
+        const targetCustomerId = scopedCustomerId !== 'All' && scopedCustomerId !== '__unassigned__' ? scopedCustomerId : undefined;
+        try {
+            const count = await addBulkCustomers(validItems, 'CSV_IMPORT', targetCustomerId);
             setImportFinished(true);
-
             if (onImportSuccess) {
                 onImportSuccess(validItems, count);
             }
-        }, 600);
+        } catch (err) {
+            toast.error(err?.message || 'Failed to import audience contacts.');
+        } finally {
+            setIsProcessing(false);
+        }
     };
 
     const handleReset = () => {

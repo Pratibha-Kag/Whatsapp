@@ -159,8 +159,12 @@ const normalizeApiLead = (l) => {
         interested_country: l.interestedCountry || l.country || 'Global',
         assigned_to: l.assignedTo || l.assignedUser?.id || null,
         assigned_name: l.assignedUser?.name || l.assigned_name || null,
+        createdByUserId: l.createdByUserId || l.createdByUser?.id || null,
+        createdByName: l.createdByUser?.name || l.createdByName || null,
+        createdByEmail: l.createdByUser?.email || null,
+        originCustomerName: l.customer?.companyName || l.companyName || null,
         last_conversation_date: l.lastConversationAt || l.updatedAt || l.createdAt,
-        next_followup_date: l.nextFollowupAt || null,
+        next_followup_date: l.nextFollowupAt ? String(l.nextFollowupAt).split('T')[0] : null,
         created_at: l.createdAt,
     };
 };
@@ -371,6 +375,8 @@ const useAppStore = create((set, get) => {
         walletTransactions: initialTransactions,
         messagePricing: initialPricing,
         leads: initialLeads,
+        leadsMeta: { page: 1, limit: 50, total: Array.isArray(initialLeads) ? initialLeads.length : 0, totalPages: 1 },
+        leadsLoading: false,
         contacts: initialContacts,
         leadSources: initialLeadSources,
         leadSourcesByCustomer: initialLeadSourcesByCustomer,
@@ -437,10 +443,12 @@ const useAppStore = create((set, get) => {
             if (isApiAuthEnabled()) {
                 const payload = {
                     ...(nextBranding?.appName ? { appName: nextBranding.appName } : {}),
+                    ...(nextBranding?.companyName !== undefined ? { companyName: nextBranding.companyName } : {}),
                     ...(nextBranding?.tagline !== undefined ? { tagline: nextBranding.tagline } : {}),
                     ...(nextBranding?.primaryColor ? { primaryColor: nextBranding.primaryColor } : {}),
                     ...(nextBranding?.accentColor ? { accentColor: nextBranding.accentColor } : {}),
                     ...(nextBranding?.logoUrl !== undefined ? { logoUrl: nextBranding.logoUrl } : {}),
+                    ...(nextBranding?.logoDataUrl !== undefined ? { logoDataUrl: nextBranding.logoDataUrl } : {}),
                 };
                 const res = await api.put('/settings/branding', payload);
                 const merged = { ...DEFAULT_BRANDING, ...(nextBranding || {}), ...(res?.data || {}) };
@@ -1397,12 +1405,34 @@ const useAppStore = create((set, get) => {
             set({ messagePricing: mockMessagePricing });
         },
 
-        fetchLeads: async () => {
-            if (!isApiAuthEnabled()) return get().leads;
-            const res = await api.get('/leads?limit=100');
-            const normalized = Array.isArray(res?.data) ? res.data.map(normalizeApiLead) : [];
-            set({ leads: normalized });
-            return normalized;
+        fetchLeads: async (params = {}) => {
+            if (!isApiAuthEnabled()) {
+                const items = get().leads || [];
+                set({ leadsMeta: { page: 1, limit: items.length || 50, total: items.length, totalPages: 1 }, leadsLoading: false });
+                return items;
+            }
+            set({ leadsLoading: true });
+            try {
+                const qs = new URLSearchParams();
+                qs.set('page', String(params.page || 1));
+                qs.set('limit', String(params.limit || 50));
+                if (params.search) qs.set('search', params.search);
+                if (params.stage) qs.set('stage', toApiStage(params.stage));
+                if (params.source) qs.set('source', params.source);
+                if (params.assignedTo) qs.set('assignedTo', params.assignedTo);
+                if (params.createdByUserId) qs.set('createdByUserId', params.createdByUserId);
+                if (params.unassignedOnly) qs.set('unassignedOnly', 'true');
+                if (params.customerId && params.customerId !== 'All') qs.set('customerId', params.customerId);
+
+                const res = await api.get(`/leads?${qs.toString()}`);
+                const normalized = Array.isArray(res?.data) ? res.data.map(normalizeApiLead) : [];
+                const meta = res?.meta || { page: Number(params.page || 1), limit: Number(params.limit || 50), total: normalized.length, totalPages: 1 };
+                set({ leads: normalized, leadsMeta: meta, leadsLoading: false });
+                return normalized;
+            } catch (err) {
+                set({ leadsLoading: false });
+                throw err;
+            }
         },
 
         fetchContacts: async () => {
@@ -1587,22 +1617,34 @@ const useAppStore = create((set, get) => {
                         name: String(leadData.name || 'New Lead').trim(),
                         phone: normalizedPhone,
                         email: leadData.email ? String(leadData.email).trim() : null,
+                        companyName: leadData.companyName ? String(leadData.companyName).trim() : null,
                         country: leadData.country || leadData.interested_country || null,
                         interestedCountry: leadData.interested_country || leadData.country || null,
                         source: leadData.source || 'Manual',
                         stage: toApiStage(leadData.stage || 'New'),
                         consentStatus: toApiConsent(leadData.consentStatus || 'Consent Pending'),
                         ...(leadData.assigned_to ? { assignedTo: leadData.assigned_to } : {}),
+                        ...(leadData.next_followup_date ? { nextFollowupAt: leadData.next_followup_date } : {}),
                     });
                     const created = normalizeApiLead(res?.data);
-                    set((state) => ({ leads: [created, ...state.leads] }));
+                    set((state) => ({
+                        leads: [created, ...state.leads],
+                        leadsMeta: state.leadsMeta
+                            ? { ...state.leadsMeta, total: (state.leadsMeta.total || 0) + 1 }
+                            : state.leadsMeta,
+                    }));
                     return { ok: true, lead: created };
                 } catch (err) {
                     if (err?.status === 409) {
-                        const existing = get().leads.find((l) => l.phone === normalizedPhone);
+                        const dupId = err?.details?.find?.((d) => d.field === 'existingLeadId')?.message;
+                        const existing =
+                            (dupId && get().leads.find((l) => String(l.id) === String(dupId))) ||
+                            get().leads.find((l) => (l.phoneNormalized || l.phone) === normalizedPhone);
                         return {
                             ok: false,
-                            duplicate: existing ? { existingLead: existing } : undefined,
+                            duplicate: existing
+                                ? { existingLead: existing, matchedBy: 'Phone' }
+                                : { existingLead: { id: dupId, name: err?.details?.find?.((d) => d.field === 'existingLeadName')?.message || 'Existing Lead', phone: normalizedPhone }, matchedBy: 'Phone' },
                             error: err.message,
                         };
                     }
@@ -1855,6 +1897,7 @@ const useAppStore = create((set, get) => {
                     ...(updates.name !== undefined ? { name: updates.name } : {}),
                     ...(updates.phone !== undefined ? { phone: updates.phone } : {}),
                     ...(updates.email !== undefined ? { email: updates.email || null } : {}),
+                    ...(updates.companyName !== undefined ? { companyName: updates.companyName || null } : {}),
                     ...(updates.country !== undefined ? { country: updates.country } : {}),
                     ...(updates.interested_country !== undefined
                         ? { interestedCountry: updates.interested_country }
@@ -1935,6 +1978,54 @@ const useAppStore = create((set, get) => {
                     selectedAccount: nextSelected,
                 };
             });
+        },
+
+        claimCrmLead: async (leadId) => {
+            if (isApiAuthEnabled()) {
+                const res = await api.post(`/leads/${leadId}/claim`, {});
+                const updated = normalizeApiLead(res?.data);
+                const me = get().user;
+                set((state) => ({
+                    leads: state.leads.map((l) =>
+                        String(l.id) === String(leadId)
+                            ? { ...updated, assigned_name: me?.name || updated.assigned_name }
+                            : l
+                    ),
+                }));
+                return updated;
+            }
+            const me = get().user;
+            if (me?.id) {
+                return get().assignCrmLead(leadId, me.id);
+            }
+            return null;
+        },
+
+        deleteCrmLead: async (leadId) => {
+            if (isApiAuthEnabled()) {
+                await api.delete(`/leads/${leadId}`);
+                set((state) => ({
+                    leads: state.leads.filter((l) => String(l.id) !== String(leadId)),
+                    leadsMeta: state.leadsMeta
+                        ? { ...state.leadsMeta, total: Math.max(0, (state.leadsMeta.total || 1) - 1) }
+                        : state.leadsMeta,
+                }));
+                return { deleted: true };
+            }
+            set((state) => {
+                const nextLeads = state.leads.filter((l) => String(l.id) !== String(leadId));
+                localStorage.setItem('demo_leads', JSON.stringify(nextLeads));
+                return { leads: nextLeads };
+            });
+            return { deleted: true };
+        },
+
+        addLeadNote: async (leadId, content) => {
+            if (isApiAuthEnabled()) {
+                const res = await api.post(`/leads/${leadId}/notes`, { content });
+                return res?.data;
+            }
+            return get().updateCrmLead(leadId, { internal_notes: content });
         },
 
         assignCrmLead: async (leadId, assigneeId) => {
@@ -2028,7 +2119,28 @@ const useAppStore = create((set, get) => {
             });
         },
 
-        bulkImportLeads: (rows = [], { customerId, source = 'CSV Import' } = {}) => {
+        bulkImportLeads: async (rows = [], { customerId, source = 'CSV Import', duplicateStrategy = 'skip' } = {}) => {
+            if (isApiAuthEnabled()) {
+                const sanitized = rows
+                    .map((raw) => ({
+                        name: String(raw.name || '').trim(),
+                        phone: normalizePhoneToE164(raw.phone) || String(raw.phone || '').trim(),
+                        ...(raw.email && String(raw.email).trim() ? { email: String(raw.email).trim() } : {}),
+                        ...(raw.companyName && String(raw.companyName).trim() ? { companyName: String(raw.companyName).trim() } : {}),
+                        ...(raw.country && String(raw.country).trim() ? { country: String(raw.country).trim() } : {}),
+                        ...(raw.source ? { source: String(raw.source).trim() } : {}),
+                        ...(raw.consentStatus ? { consentStatus: toApiConsent(raw.consentStatus) } : {}),
+                    }))
+                    .filter((r) => r.name && r.phone && r.phone.length >= 6);
+
+                const res = await api.post('/leads/import', {
+                    source,
+                    duplicateStrategy,
+                    leads: sanitized,
+                });
+                await get().fetchLeads();
+                return res?.data;
+            }
             let summary = { imported: 0, skippedDuplicates: 0, errors: 0 };
             set((state) => {
                 const targetCustomer =
@@ -2243,7 +2355,19 @@ const useAppStore = create((set, get) => {
             });
         },
 
-        testLeadSourceConnection: (sourceId, customerId = null) => {
+        testLeadSourceConnection: async (sourceId, customerId = null) => {
+            if (isApiAuthEnabled()) {
+                const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+                const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                    ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                    : '';
+                const res = await apiRequest(`/lead-sources/${encodeURIComponent(sourceId)}/test${query}`, {
+                    method: 'POST',
+                    body: {},
+                });
+                await get().fetchLeadSources(resolvedTenant);
+                return res?.data;
+            }
             let updatedSource = null;
             set((state) => {
                 const resolvedTenant = customerId || (
@@ -2615,7 +2739,17 @@ const useAppStore = create((set, get) => {
                         ...(updates.authType !== undefined ? { authType: updates.authType } : {}),
                         ...(updates.apiKey !== undefined ? { apiKey: updates.apiKey } : {}),
                         ...(updates.enabled !== undefined ? { enabled: Boolean(updates.enabled) } : {}),
-                        ...(updates.mappings !== undefined ? { mappings: updates.mappings } : {}),
+                        ...(updates.mappings !== undefined
+                            ? { mappings: updates.mappings }
+                            : updates.customerMapping || updates.appointmentMapping || updates.paymentMapping
+                              ? {
+                                    mappings: {
+                                        ...(updates.customerMapping ? { customerMapping: updates.customerMapping } : {}),
+                                        ...(updates.appointmentMapping ? { appointmentMapping: updates.appointmentMapping } : {}),
+                                        ...(updates.paymentMapping ? { paymentMapping: updates.paymentMapping } : {}),
+                                    },
+                                }
+                              : {}),
                         ...(updates.syncPreferences !== undefined ? { syncPreferences: updates.syncPreferences } : {}),
                     },
                 });
@@ -2691,7 +2825,18 @@ const useAppStore = create((set, get) => {
             }
         },
 
-        testExternalIntegrationConnection: (customerId, softwareId, simulateFailure = false) => {
+        testExternalIntegrationConnection: async (customerId, softwareId, simulateFailure = false) => {
+            if (isApiAuthEnabled()) {
+                const query = customerId && customerId !== 'All' && customerId !== 'platform'
+                    ? `?customerId=${encodeURIComponent(customerId)}`
+                    : '';
+                const res = await apiRequest(`/external-integrations/${softwareId}/test${query}`, {
+                    method: 'POST',
+                    body: {},
+                });
+                await get().fetchExternalIntegrations(customerId);
+                return res?.data;
+            }
             let outcome = { ok: !simulateFailure };
             set((state) => {
                 const custObj = state.customers.find((c) => c.id === customerId) || state.customers[0];

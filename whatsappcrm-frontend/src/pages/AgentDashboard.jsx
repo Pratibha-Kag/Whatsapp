@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useNavigate, Link } from 'react-router-dom';
 import useAppStore from '../store/useStore';
+import { isApiAuthEnabled } from '../services/api';
 import useWhatsAppStore from '../store/useWhatsAppStore';
 import { resolveScopedCustomerId } from '../lib/crmUtils';
 import { toast } from '../components/ui/Toast';
@@ -34,11 +35,18 @@ const AgentDashboard = () => {
         role,
         leads = [],
         contacts = [],
+        fetchLeads,
         updateCrmLead,
-        assignCrmLead,
+        claimCrmLead,
+        addLeadNote,
         selectedAccount,
     } = useAppStore();
     const { openOrCreateConversationForLead } = useWhatsAppStore();
+
+    useEffect(() => {
+        if (!isApiAuthEnabled()) return;
+        fetchLeads().catch(() => {});
+    }, [fetchLeads]);
 
     // Operational tab state: 'assigned' vs 'triage'
     const [activeTab, setActiveTab] = useState('assigned'); // 'assigned' | 'triage'
@@ -69,14 +77,13 @@ const AgentDashboard = () => {
         });
     }, [workspaceLeads, currentAgentId, currentAgentName]);
 
-    // Triage / Unassigned queue
+    // Triage / Unassigned queue (own-tenant unassigned leads only)
     const triageLeads = useMemo(() => {
         return workspaceLeads.filter(
             (l) =>
                 !l.assigned_to ||
                 l.assigned_name === 'System Handled' ||
-                l.assigned_name === 'Unassigned' ||
-                l.stage === 'New'
+                l.assigned_name === 'Unassigned'
         );
     }, [workspaceLeads]);
 
@@ -112,22 +119,25 @@ const AgentDashboard = () => {
     }, [triageLeads, searchTerm]);
 
     // Handlers
-    const handleSaveNote = () => {
-        if (!noteText.trim()) return;
-        if (noteModalLead) {
-            updateCrmLead(noteModalLead.id, {
-                internal_notes: noteText.trim(),
-                last_note_at: new Date().toISOString(),
-            });
+    const handleSaveNote = async () => {
+        if (!noteText.trim() || !noteModalLead) return;
+        try {
+            await addLeadNote(noteModalLead.id, noteText.trim());
             toast.success(`Operational note added for ${noteModalLead.name}`);
             setNoteModalLead(null);
             setNoteText('');
+        } catch (err) {
+            toast.error(err?.message || 'Failed to add note');
         }
     };
 
-    const handleClaimLead = (leadId) => {
-        assignCrmLead(leadId, currentAgentId);
-        toast.success('Lead claimed and added to your portfolio!');
+    const handleClaimLead = async (leadId) => {
+        try {
+            await claimCrmLead(leadId);
+            toast.success('Lead claimed and added to your portfolio!');
+        } catch (err) {
+            toast.error(err?.message || 'Failed to claim lead');
+        }
     };
 
     const handleQuickStageChange = (leadId, newStage) => {

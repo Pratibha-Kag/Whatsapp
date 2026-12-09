@@ -243,7 +243,7 @@ const Settings = () => {
         return Object.keys(errors).length === 0;
     };
 
-    const handleSaveBranding = () => {
+    const handleSaveBranding = async () => {
         setBrandingFeedback(null);
         if (!validateBrandingDraft()) {
             setBrandingFeedback({ type: 'error', message: 'Please fix the highlighted branding fields.' });
@@ -256,9 +256,14 @@ const Settings = () => {
             companyName: brandingDraft.companyName.trim(),
             appName: brandingDraft.appName.trim(),
         };
-        setBranding(sanitized);
-        setBrandingFeedback({ type: 'success', message: 'White-label branding saved and applied across the workspace.' });
-        toast.success('Branding settings saved.');
+        try {
+            await setBranding(sanitized);
+            setBrandingFeedback({ type: 'success', message: 'White-label branding saved and applied across the workspace.' });
+            toast.success('Branding settings saved.');
+        } catch (err) {
+            setBrandingFeedback({ type: 'error', message: err?.message || 'Failed to save branding.' });
+            toast.error(err?.message || 'Failed to save branding.');
+        }
     };
 
     const handleCancelBranding = () => {
@@ -566,7 +571,7 @@ const Settings = () => {
                                             <span>Select Logo Image</span>
                                         </button>
                                         <p className="text-[11px] text-slate-500 leading-snug">
-                                            Stored locally in browser storage for demo preview only.
+                                            {isApiAuthEnabled() ? 'Saved to workspace database.' : 'Stored locally in browser storage for demo preview only.'}
                                         </p>
                                     </div>
                                 </div>

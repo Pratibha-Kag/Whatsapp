@@ -2,17 +2,19 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, QrCode, Phone, CheckCircle2, Loader2, Sparkles, AlertCircle, ShieldCheck } from 'lucide-react';
 import useWhatsAppStore from '../../store/useWhatsAppStore';
-import useAppStore from '../../store/useStore';
+import useAppStore, { normalizeRoleKey } from '../../store/useStore';
 import { resolveScopedCustomerId } from '../../lib/crmUtils';
 import { isApiAuthEnabled } from '../../services/api';
 import { toast } from '../ui/Toast';
 
 const WhatsAppConnectModal = () => {
-    const { role, user, selectedAccount } = useAppStore();
+    const { role, user, selectedAccount, customers = [] } = useAppStore();
+    const isSuperAdmin = normalizeRoleKey(role) === 'SUPER_ADMIN';
     const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, 'All', user);
     const { isConnectModalOpen, setIsConnectModalOpen, connectAccount, setAccountStatus } = useWhatsAppStore();
     const apiMode = isApiAuthEnabled();
     const [connectMethod, setConnectMethod] = useState(apiMode ? 'phone' : 'qr'); // 'qr' | 'phone'
+    const [targetCustomerId, setTargetCustomerId] = useState('');
     const [phoneNumber, setPhoneNumber] = useState('');
     const [businessName, setBusinessName] = useState('');
     const [wabaId, setWabaId] = useState('');
@@ -33,6 +35,18 @@ const WhatsAppConnectModal = () => {
                 toast.error(msg);
                 return;
             }
+            const resolvedCustomerId =
+                isSuperAdmin && (scopedTenantId === 'All' || scopedTenantId === '__unassigned__')
+                    ? targetCustomerId
+                    : scopedTenantId !== 'All' && scopedTenantId !== '__unassigned__'
+                    ? scopedTenantId
+                    : undefined;
+            if (isSuperAdmin && !resolvedCustomerId) {
+                const msg = 'Please select a Customer Workspace for this WhatsApp account.';
+                setErrorMsg(msg);
+                toast.error(msg);
+                return;
+            }
             setIsConnecting(true);
             setStep('verifying');
             try {
@@ -42,7 +56,7 @@ const WhatsAppConnectModal = () => {
                     wabaId: wabaId.trim(),
                     phoneNumberId: phoneNumberId.trim(),
                     accessToken: accessToken.trim(),
-                }, scopedTenantId !== 'All' && scopedTenantId !== '__unassigned__' ? scopedTenantId : undefined);
+                }, resolvedCustomerId);
                 setStep('connected');
                 toast.success('WhatsApp Business Account connected successfully!');
                 setStep('idle');
@@ -77,6 +91,12 @@ const WhatsAppConnectModal = () => {
         if (isConnecting) return;
         setIsConnectModalOpen(false);
         setStep('idle');
+        setErrorMsg('');
+        setBusinessName('');
+        setPhoneNumber('');
+        setWabaId('');
+        setPhoneNumberId('');
+        setAccessToken('');
     };
 
     return (
@@ -195,6 +215,21 @@ const WhatsAppConnectModal = () => {
                             </div>
                         ) : (
                             <div className="space-y-4">
+                                {isSuperAdmin && (scopedTenantId === 'All' || scopedTenantId === '__unassigned__') && (
+                                    <div>
+                                        <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest block mb-1.5 ml-1">Customer Workspace *</label>
+                                        <select
+                                            value={targetCustomerId}
+                                            onChange={(e) => setTargetCustomerId(e.target.value)}
+                                            className="w-full bg-[#111318] border border-[#2D333B] focus:border-[#8B5CF6] rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none transition-colors"
+                                        >
+                                            <option value="">-- Select Customer Workspace --</option>
+                                            {customers.map((c) => (
+                                                <option key={c.id} value={c.id}>{c.companyName || c.name}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
                                 <div>
                                     <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest block mb-1.5 ml-1">Business Account Name</label>
                                     <input

@@ -10,7 +10,9 @@ import {
 import { decryptSecret } from '../../common/utils/crypto';
 import { getPrismaClient } from '../../config/database';
 import { getEnv, type AppEnv } from '../../config/env';
+import { realtimeEmitter } from '../../realtime/socket';
 import { AutomationsService } from '../automations/automations.service';
+import { upsertSharedLeadSafe, type LeadAttributionPayload } from '../leads/sharedLead.utils';
 
 export const inboundEventTypeEnum = z.enum([
   'customer.upsert',
@@ -59,6 +61,26 @@ export const googleAdsLeadWebhookDtoSchema = z
     email: z.string().optional(),
   })
   .passthrough();
+
+export const publicLeadDtoSchema = z
+  .object({
+    name: z.string().trim().min(1).max(191),
+    phone: z.string().trim().min(6).max(32),
+    email: z.string().trim().email().max(191).nullable().optional(),
+    companyName: z.string().trim().max(191).nullable().optional(),
+    country: z.string().trim().max(64).nullable().optional(),
+    message: z.string().trim().max(2000).nullable().optional(),
+    source: z.string().trim().min(1).max(64).default('Website'),
+    websiteHoneypot: z.string().trim().max(128).optional(),
+  })
+  .strict();
+
+function safeTimingEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 export type InboundEventDto = z.infer<typeof inboundEventDtoSchema>;
 
@@ -211,10 +233,14 @@ export class IngestService {
     name: string;
     phone: string;
     email?: string | null;
+    companyName?: string | null;
+    country?: string | null;
     source: string;
+    leadSourceId?: string | null;
     dateOfBirth?: Date | null;
     label?: string | null;
     triggerLeadAutomation?: boolean;
+    attribution?: LeadAttributionPayload;
   }) {
     const prisma = this.getPrisma();
     const normalizedPhone = normalizePhoneE164(params.phone);
@@ -232,6 +258,7 @@ export class IngestService {
         data: {
           name: params.name || contact.name,
           ...(params.email ? { email: params.email } : {}),
+          ...(params.companyName ? { companyName: params.companyName } : {}),
           ...(params.dateOfBirth ? { dateOfBirth: params.dateOfBirth } : {}),
           ...(params.label ? { label: params.label } : {}),
         },
@@ -243,6 +270,7 @@ export class IngestService {
           name: params.name,
           phone: normalizedPhone,
           email: params.email ?? null,
+          companyName: params.companyName ?? null,
           channel: 'WhatsApp',
           source: params.source,
           label: params.label ?? null,
@@ -253,35 +281,35 @@ export class IngestService {
       });
     }
 
-    let lead = await prisma.lead.findFirst({
-      where: { customerId: params.customerId, phone: normalizedPhone, deletedAt: null },
-    });
-    let leadCreated = false;
+    const { lead, leadCreated, action } = await upsertSharedLeadSafe(
+      prisma,
+      {
+        customerId: params.customerId,
+        leadSourceId: params.leadSourceId ?? null,
+        companyName: params.companyName ?? null,
+        name: params.name,
+        phone: normalizedPhone,
+        email: params.email ?? null,
+        country: params.country ?? null,
+        source: params.source,
+        stage: 'New',
+        consentStatus: 'Opted_In',
+        attribution: params.attribution,
+      },
+      'merge_preserve'
+    );
 
-    if (!lead) {
-      lead = await prisma.lead.create({
-        data: {
-          customerId: params.customerId,
-          name: params.name,
-          phone: normalizedPhone,
-          email: params.email ?? null,
-          source: params.source,
-          stage: 'New',
-          consentStatus: 'Opted_In',
-          consentDate: new Date(),
-        },
-      });
-      leadCreated = true;
+    if (!contact.leadId) {
+      await prisma.contact
+        .update({
+          where: { id: contact.id },
+          data: { leadId: lead.id },
+        })
+        .catch(() => {});
+    }
 
-      if (!contact.leadId) {
-        await prisma.contact
-          .update({
-            where: { id: contact.id },
-            data: { leadId: lead.id },
-          })
-          .catch(() => {});
-      }
-
+    if (leadCreated) {
+      realtimeEmitter.emitToSharedLeadAdmins('lead:created', lead);
       if (params.triggerLeadAutomation) {
         await this.automationsService
           .fireEventTrigger({
@@ -296,12 +324,13 @@ export class IngestService {
       }
     }
 
-    return { contact, lead, leadCreated };
+    return { contact, lead, leadCreated, dedupeAction: action };
   }
 
   async processInboundEvent(params: {
     customerId: string;
     integrationId?: string | null;
+    leadSourceId?: string | null;
     dto: InboundEventDto;
   }) {
     const prisma = this.getPrisma();
@@ -339,13 +368,21 @@ export class IngestService {
         });
 
     const mapped = applyFieldMapping(dto.data, integration?.mappings);
-    const sourceLabel = integration?.softwareName || 'External Software API';
+    const explicitSource =
+      typeof mapped.source === 'string' && mapped.source.trim() ? mapped.source.trim() : null;
+    const sourceLabel = explicitSource || integration?.softwareName || 'External Software API';
 
     const name = String(
       mapped.name ?? mapped.customerName ?? mapped.clientName ?? 'Customer'
     ).trim();
     const rawPhone = String(mapped.phone ?? mapped.whatsapp ?? mapped.mobile ?? '').trim();
     const email = typeof mapped.email === 'string' && mapped.email.trim() ? mapped.email.trim() : null;
+    const companyName =
+      typeof mapped.companyName === 'string' && mapped.companyName.trim()
+        ? mapped.companyName.trim()
+        : null;
+    const country =
+      typeof mapped.country === 'string' && mapped.country.trim() ? mapped.country.trim() : null;
 
     const dobRaw = mapped.dateOfBirth ?? mapped.dob;
     const parsedDob =
@@ -359,22 +396,37 @@ export class IngestService {
       .digest('hex');
 
     try {
-      const { contact, lead, leadCreated } = await this.upsertContactAndLead({
+      const { contact, lead, leadCreated, dedupeAction } = await this.upsertContactAndLead({
         customerId,
         name,
         phone: rawPhone,
         email,
+        companyName,
+        country,
         source: sourceLabel,
+        leadSourceId: params.leadSourceId ?? null,
         dateOfBirth: parsedDob,
         label: typeof mapped.label === 'string' ? mapped.label : null,
         triggerLeadAutomation:
           dto.eventType === 'lead.created' || dto.eventType === 'customer.upsert',
+        attribution: {
+          externalLeadId:
+            typeof mapped.externalLeadId === 'string' ? mapped.externalLeadId : dto.externalEventId,
+          externalCampaignId:
+            typeof mapped.externalCampaignId === 'string' ? mapped.externalCampaignId : null,
+          externalCampaignName:
+            typeof mapped.externalCampaignName === 'string' ? mapped.externalCampaignName : null,
+          externalAdId: typeof mapped.externalAdId === 'string' ? mapped.externalAdId : null,
+          externalFormId: typeof mapped.externalFormId === 'string' ? mapped.externalFormId : null,
+          platform: typeof mapped.platform === 'string' ? mapped.platform : null,
+        },
       });
 
       let eventSummary: Record<string, unknown> = {
         contactId: contact.id,
         leadId: lead.id,
         leadCreated,
+        dedupeAction,
       };
 
       if (dto.eventType === 'appointment.booked') {
@@ -601,18 +653,25 @@ export class IngestService {
           where: { id: integration.id },
           data: { lastSyncAt: new Date(), lastSyncStatus: 'Success' },
         });
-        await prisma.externalSyncLog.create({
-          data: {
-            customerId,
-            integrationId: integration.id,
-            action: dto.eventType,
-            recordsProcessed: 1,
-            successRecords: 1,
-            failedRecords: 0,
-            status: 'Success',
-            message: `Processed ${dto.eventType} (${dto.externalEventId})`,
-          },
-        });
+      }
+      if (
+        typeof (prisma as unknown as { externalSyncLog?: { create?: unknown } }).externalSyncLog
+          ?.create === 'function'
+      ) {
+        await prisma.externalSyncLog
+          .create({
+            data: {
+              customerId,
+              integrationId: integration?.id ?? null,
+              action: dto.eventType,
+              recordsProcessed: 1,
+              successRecords: 1,
+              failedRecords: 0,
+              status: 'Success',
+              message: `Processed ${dto.eventType} (${dto.externalEventId})`,
+            },
+          })
+          .catch(() => {});
       }
 
       return {
@@ -623,12 +682,15 @@ export class IngestService {
         summary: eventSummary,
       };
     } catch (err) {
-      if (integration) {
+      if (
+        typeof (prisma as unknown as { externalSyncLog?: { create?: unknown } }).externalSyncLog
+          ?.create === 'function'
+      ) {
         await prisma.externalSyncLog
           .create({
             data: {
               customerId,
-              integrationId: integration.id,
+              integrationId: integration?.id ?? null,
               action: dto.eventType,
               recordsProcessed: 1,
               successRecords: 0,
@@ -656,6 +718,10 @@ export class IngestService {
           })
         : null;
 
+    if (googleAdsSource && googleAdsSource.enabled === false) {
+      throw new ForbiddenError('Google Ads lead source is disabled for this workspace');
+    }
+
     let expectedKey: string | null = null;
     if (googleAdsSource?.credentialsEncrypted && typeof googleAdsSource.credentialsEncrypted === 'object') {
       const cipher = (googleAdsSource.credentialsEncrypted as { encrypted?: unknown }).encrypted;
@@ -674,11 +740,38 @@ export class IngestService {
         'Google Ads webhook secret key is not configured for this workspace'
       );
     }
-    if (payload.google_key !== expectedKey) {
+    if (!payload.google_key || !safeTimingEqual(payload.google_key, expectedKey)) {
       throw new UnauthorizedError('Invalid Google Ads webhook key');
     }
 
+    const externalEventId = `gads_${payload.lead_id}`;
+    const hasReceiptModel =
+      typeof (prisma as unknown as { inboundEventReceipt?: { findUnique?: unknown } })
+        .inboundEventReceipt?.findUnique === 'function';
+
+    if (hasReceiptModel) {
+      const existingReceipt = await prisma.inboundEventReceipt.findUnique({
+        where: { customerId_externalEventId: { customerId, externalEventId } },
+      });
+      if (existingReceipt) {
+        return {
+          duplicate: true,
+          source: 'Google Ads',
+          externalEventId,
+          previousSummary: existingReceipt.responseSummary,
+        };
+      }
+    }
+
     const columns = payload.user_column_data ?? [];
+    const columnMap: Record<string, string> = {};
+    for (const c of columns) {
+      const val = c.string_value?.trim();
+      if (!val) continue;
+      if (c.column_id) columnMap[c.column_id] = val;
+      if (c.column_name) columnMap[c.column_name] = val;
+    }
+    const mappedColumns = applyFieldMapping(columnMap, googleAdsSource?.fieldMapping);
     const lookup = (keys: string[]) => {
       const found = columns.find((c) => {
         const cid = (c.column_id || c.column_name || '').toLowerCase();
@@ -687,9 +780,25 @@ export class IngestService {
       return found?.string_value?.trim();
     };
 
-    const name = payload.name?.trim() || lookup(['name', 'full_name']) || 'Google Ads Lead';
-    const rawPhone = payload.phone?.trim() || lookup(['phone', 'mobile']) || '';
-    const email = payload.email?.trim() || lookup(['email']) || null;
+    const name =
+      (typeof mappedColumns.name === 'string' && mappedColumns.name.trim()) ||
+      payload.name?.trim() ||
+      lookup(['name', 'full_name']) ||
+      'Google Ads Lead';
+    const rawPhone =
+      (typeof mappedColumns.phone === 'string' && mappedColumns.phone.trim()) ||
+      payload.phone?.trim() ||
+      lookup(['phone', 'mobile']) ||
+      '';
+    const email =
+      (typeof mappedColumns.email === 'string' && mappedColumns.email.trim()) ||
+      payload.email?.trim() ||
+      lookup(['email']) ||
+      null;
+    const country =
+      typeof mappedColumns.country === 'string' && mappedColumns.country.trim()
+        ? mappedColumns.country.trim()
+        : null;
 
     if (!rawPhone) {
       throw new BadRequestError('Google Ads payload missing phone number');
@@ -700,9 +809,46 @@ export class IngestService {
       name,
       phone: rawPhone,
       email,
+      country,
       source: 'Google Ads',
+      leadSourceId: googleAdsSource?.id ?? null,
       triggerLeadAutomation: true,
+      attribution: {
+        externalLeadId: payload.lead_id,
+        externalCampaignId:
+          payload.campaign_id !== undefined ? String(payload.campaign_id) : null,
+        externalFormId: payload.form_id !== undefined ? String(payload.form_id) : null,
+        adgroupId: payload.adgroup_id !== undefined ? String(payload.adgroup_id) : null,
+        platform: 'Google Ads',
+      },
     });
+
+    if (
+      typeof (prisma as unknown as { inboundEventReceipt?: { create?: unknown } })
+        .inboundEventReceipt?.create === 'function'
+    ) {
+      const payloadHash = crypto
+        .createHash('sha256')
+        .update(JSON.stringify({ lead_id: payload.lead_id, campaign_id: payload.campaign_id }))
+        .digest('hex');
+      await prisma.inboundEventReceipt
+        .create({
+          data: {
+            customerId,
+            externalEventId,
+            eventType: 'lead.created',
+            status: 'Success',
+            payloadHash,
+            responseSummary: {
+              leadId: result.lead.id,
+              contactId: result.contact.id,
+              leadCreated: result.leadCreated,
+              dedupeAction: result.dedupeAction,
+            } as Prisma.InputJsonValue,
+          },
+        })
+        .catch(() => {});
+    }
 
     await prisma.leadSource
       .upsert({
@@ -731,6 +877,46 @@ export class IngestService {
       leadId: result.lead.id,
       contactId: result.contact.id,
       leadCreated: result.leadCreated,
+      dedupeAction: result.dedupeAction,
+    };
+  }
+
+  async ingestPublicLead(dto: z.infer<typeof publicLeadDtoSchema>) {
+    if (dto.websiteHoneypot && dto.websiteHoneypot.trim().length > 0) {
+      return { accepted: true, leadCreated: false };
+    }
+
+    const prisma = this.getPrisma();
+    const res = await upsertSharedLeadSafe(
+      prisma,
+      {
+        customerId: null,
+        createdByUserId: null,
+        name: dto.name,
+        phone: dto.phone,
+        email: dto.email ?? null,
+        companyName: dto.companyName ?? null,
+        country: dto.country ?? null,
+        source: dto.source || 'Website',
+        stage: 'New',
+        consentStatus: 'Opted_In',
+        attribution: {
+          platform: 'Website',
+          inquiryMessage: dto.message ?? null,
+        },
+      },
+      'merge_preserve'
+    );
+
+    if (res.leadCreated) {
+      realtimeEmitter.emitToSharedLeadAdmins('lead:created', res.lead);
+    }
+
+    return {
+      accepted: true,
+      leadId: res.lead.id,
+      leadCreated: res.leadCreated,
+      dedupeAction: res.action,
     };
   }
 }

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { BadRequestError } from '../../common/errors/AppError';
 import { sendSuccess } from '../../common/responses/apiResponse';
 import { asyncHandler } from '../../common/utils/asyncHandler';
 import { getPrismaClient } from '../../config/database';
@@ -8,11 +9,30 @@ import {
   googleAdsLeadWebhookDtoSchema,
   inboundEventDtoSchema,
   IngestService,
+  publicLeadDtoSchema,
 } from './ingest.service';
 
 const customerIdParamsSchema = z.object({
   customerId: z.string().uuid('Valid customerId is required'),
 });
+
+const PUBLIC_RATE_WINDOW_MS = 15 * 60 * 1000;
+const PUBLIC_RATE_MAX = 25;
+const publicIpBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function enforcePublicLeadRateLimit(ip: string): void {
+  const now = Date.now();
+  const key = ip || 'unknown';
+  const entry = publicIpBuckets.get(key);
+  if (!entry || entry.resetAt <= now) {
+    publicIpBuckets.set(key, { count: 1, resetAt: now + PUBLIC_RATE_WINDOW_MS });
+    return;
+  }
+  if (entry.count >= PUBLIC_RATE_MAX) {
+    throw new BadRequestError('Too many submissions. Please try again later.');
+  }
+  entry.count += 1;
+}
 
 export interface CreateIngestRouterOptions {
   env?: AppEnv;
@@ -35,7 +55,18 @@ export function createIngestRouter(options: CreateIngestRouterOptions = {}): Rou
         : undefined;
 
       const apiKey = await service.authenticateApiKey(headerKey || bearerKey);
-      const dto = inboundEventDtoSchema.parse(req.body);
+      const idempotencyHeader = req.get('x-idempotency-key')?.trim();
+      const rawBody =
+        req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+          ? {
+              ...(req.body as Record<string, unknown>),
+              ...(!('externalEventId' in req.body) && idempotencyHeader
+                ? { externalEventId: idempotencyHeader }
+                : {}),
+            }
+          : req.body;
+
+      const dto = inboundEventDtoSchema.parse(rawBody);
       const result = await service.processInboundEvent({
         customerId: apiKey.customerId,
         integrationId: apiKey.integrationId,
@@ -53,6 +84,17 @@ export function createIngestRouter(options: CreateIngestRouterOptions = {}): Rou
       const { customerId } = customerIdParamsSchema.parse(req.params);
       const payload = googleAdsLeadWebhookDtoSchema.parse(req.body);
       const result = await service.ingestGoogleAdsWebhook(customerId, payload);
+      sendSuccess(res, result, 201);
+    })
+  );
+
+  // Public Website Lead Form Submission -> Shared Leads Pool
+  router.post(
+    '/public-lead',
+    asyncHandler(async (req, res) => {
+      enforcePublicLeadRateLimit(req.ip || '');
+      const dto = publicLeadDtoSchema.parse(req.body);
+      const result = await service.ingestPublicLead(dto);
       sendSuccess(res, result, 201);
     })
   );

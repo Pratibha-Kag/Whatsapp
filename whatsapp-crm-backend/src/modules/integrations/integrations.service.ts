@@ -7,6 +7,8 @@ import { getPrismaClient } from '../../config/database';
 import { getEnv, type AppEnv } from '../../config/env';
 import type { AutomationsService } from '../automations/automations.service';
 import { normalizePhoneE164 } from '../ingest/ingest.service';
+import { upsertSharedLeadSafe } from '../leads/sharedLead.utils';
+import { realtimeEmitter } from '../../realtime/socket';
 
 export const upsertLeadSourceDtoSchema = z
   .object({
@@ -544,6 +546,7 @@ export class IntegrationsService {
     const nameIdx = findCol(['name', 'full_name', 'customer']);
     const phoneIdx = findCol(['phone', 'mobile', 'whatsapp']);
     const emailIdx = findCol(['email', 'mail']);
+    const countryIdx = findCol(['country', 'region']);
 
     let importedLeads = 0;
     for (const row of rows.slice(1)) {
@@ -557,38 +560,43 @@ export class IntegrationsService {
         emailIdx >= 0 && String(row[emailIdx] || '').trim()
           ? String(row[emailIdx]).trim()
           : null;
+      const country =
+        countryIdx >= 0 && String(row[countryIdx] || '').trim()
+          ? String(row[countryIdx]).trim()
+          : null;
 
-      const existing = await prisma.lead.findFirst({
-        where: { customerId, phone, deletedAt: null },
-        select: { id: true },
-      });
-      if (existing) continue;
-
-      const created = await prisma.lead.create({
-        data: {
+      const res = await upsertSharedLeadSafe(
+        prisma,
+        {
           customerId,
+          leadSourceId: source.id,
           name,
           phone,
           email,
+          country,
           source: 'Google Sheets',
           stage: 'New',
           consentStatus: 'Opted_In',
-          consentDate: new Date(),
+          attribution: { platform: 'Google Sheets' },
         },
-      });
-      importedLeads += 1;
+        'merge_preserve'
+      );
 
-      if (this.automationsService) {
-        await this.automationsService
-          .fireEventTrigger({
-            customerId,
-            eventType: 'lead.created',
-            recipientName: created.name,
-            recipientPhone: created.phone,
-            duplicateKey: `lead.created:${created.id}`,
-            variables: { name: created.name, source: 'Google Sheets' },
-          })
-          .catch(() => {});
+      if (res.leadCreated) {
+        importedLeads += 1;
+        realtimeEmitter.emitToSharedLeadAdmins('lead:created', res.lead);
+        if (this.automationsService) {
+          await this.automationsService
+            .fireEventTrigger({
+              customerId,
+              eventType: 'lead.created',
+              recipientName: res.lead.name,
+              recipientPhone: res.lead.phone,
+              duplicateKey: `lead.created:${res.lead.id}`,
+              variables: { name: res.lead.name, source: 'Google Sheets' },
+            })
+            .catch(() => {});
+        }
       }
     }
 
@@ -605,5 +613,190 @@ export class IntegrationsService {
       syncedRows: rows.length - 1,
       importedLeads,
     };
+  }
+
+  async testLeadSourceConnection(sourceKey: string, actor: IntegrationActorContext) {
+    const prisma = this.getPrisma();
+    const customerId = this.requireCustomerId(actor);
+    const source = await prisma.leadSource.findUnique({
+      where: { customerId_sourceKey: { customerId, sourceKey } },
+    });
+    if (!source) {
+      throw new NotFoundError(`Lead source "${sourceKey}" is not configured yet`);
+    }
+
+    const creds = this.decryptSourceCredentials(source.credentialsEncrypted);
+    const mapping =
+      source.fieldMapping && typeof source.fieldMapping === 'object'
+        ? (source.fieldMapping as Record<string, unknown>)
+        : {};
+
+    if (sourceKey === 'google_ads') {
+      const webhookKey = String(creds.webhookKey || '').trim();
+      const ok = Boolean(webhookKey) && source.enabled;
+      const status = ok ? 'Success' : !webhookKey ? 'MissingKey' : 'Disabled';
+      await prisma.leadSource.update({
+        where: { id: source.id },
+        data: { lastTestStatus: status },
+      });
+      return {
+        ok,
+        sourceKey,
+        status,
+        message: ok
+          ? 'Google Ads webhook secret key is configured and source is active.'
+          : !webhookKey
+            ? 'Save your Google Ads webhook key (google_key) first.'
+            : 'Google Ads source is currently disabled. Turn ON the toggle to accept leads.',
+      };
+    }
+
+    if (sourceKey === 'google_sheets') {
+      const apiKey = String(creds.apiKey || creds.googleSheetsApiKey || '').trim();
+      const spreadsheetId = String(creds.spreadsheetId || mapping._spreadsheetId || '').trim();
+      const sheetName = String(creds.sheetName || mapping._sheetName || 'Sheet1').trim();
+      if (!apiKey || !spreadsheetId) {
+        await prisma.leadSource.update({
+          where: { id: source.id },
+          data: { lastTestStatus: 'MissingCredentials' },
+        });
+        return {
+          ok: false,
+          sourceKey,
+          status: 'MissingCredentials',
+          message: 'Save both Google Sheets API Key and Spreadsheet ID first.',
+        };
+      }
+      const range = encodeURIComponent(`${sheetName}!A1:Z2`);
+      const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}/values/${range}?key=${encodeURIComponent(apiKey)}`;
+      const response = await this.fetchImpl(url, { signal: AbortSignal.timeout(10000) });
+      const ok = response.ok;
+      const status = ok ? 'Success' : `HTTP_${response.status}`;
+      await prisma.leadSource.update({
+        where: { id: source.id },
+        data: { lastTestStatus: status },
+      });
+      return {
+        ok,
+        sourceKey,
+        status,
+        message: ok
+          ? `Verified access to spreadsheet tab "${sheetName}".`
+          : `Google Sheets API check failed (${response.status}). Ensure the sheet is shared/accessible via API key.`,
+      };
+    }
+
+    if (sourceKey === 'meta_ads') {
+      const pageId = String(creds.pageId || mapping.pageId || '').trim();
+      const accessToken = String(creds.accessToken || '').trim();
+      if (!pageId || !accessToken) {
+        await prisma.leadSource.update({
+          where: { id: source.id },
+          data: { lastTestStatus: 'MissingCredentials' },
+        });
+        return {
+          ok: false,
+          sourceKey,
+          status: 'MissingCredentials',
+          message: 'Save Facebook Page ID and Page Leadgen Access Token first.',
+        };
+      }
+      const version = this.env.META_GRAPH_API_VERSION || 'v21.0';
+      const response = await this.fetchImpl(
+        `https://graph.facebook.com/${version}/${encodeURIComponent(pageId)}?fields=id,name`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      const data = (await response.json().catch(() => ({}))) as { name?: string; error?: { message?: string } };
+      const ok = response.ok && Boolean(data.name || data.error === undefined);
+      const status = ok ? 'Success' : 'Failed';
+      await prisma.leadSource.update({
+        where: { id: source.id },
+        data: { lastTestStatus: status },
+      });
+      return {
+        ok,
+        sourceKey,
+        status,
+        message: ok
+          ? `Connected to Meta Page "${data.name || pageId}".`
+          : data.error?.message || `Meta Page verification failed (${response.status}).`,
+      };
+    }
+
+    return { ok: true, sourceKey, status: 'Success', message: 'Configuration stored.' };
+  }
+
+  async testExternalIntegration(id: string, actor: IntegrationActorContext) {
+    const prisma = this.getPrisma();
+    const existing = await prisma.externalIntegration.findFirst({
+      where: {
+        id,
+        deletedAt: null,
+        ...(actor.role !== ACTIVE_ROLES.SUPER_ADMIN && actor.tenantCustomerId
+          ? { customerId: actor.tenantCustomerId }
+          : {}),
+      },
+    });
+    if (!existing) throw new NotFoundError('External integration not found');
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(existing.apiEndpoint);
+    } catch {
+      throw new BadRequestError('Invalid integration endpoint URL');
+    }
+
+    const host = parsedUrl.hostname.toLowerCase();
+    const blockedHosts = ['localhost', '127.0.0.1', '0.0.0.0', '::1', '169.254.169.254'];
+    if (
+      !['https:', 'http:'].includes(parsedUrl.protocol) ||
+      blockedHosts.includes(host) ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      throw new BadRequestError('Private/local endpoint addresses are not allowed for outbound checks');
+    }
+
+    const started = Date.now();
+    try {
+      const response = await this.fetchImpl(parsedUrl.toString(), {
+        method: 'HEAD',
+        signal: AbortSignal.timeout(8000),
+      });
+      const latencyMs = Date.now() - started;
+      const ok = response.status < 500;
+      await prisma.externalIntegration.update({
+        where: { id: existing.id },
+        data: { lastSyncAt: new Date(), lastSyncStatus: ok ? 'Healthy' : `HTTP_${response.status}` },
+      });
+      return {
+        ok,
+        latencyMs,
+        status: response.status,
+        message: ok
+          ? `Endpoint reachable (${response.status}) in ${latencyMs}ms.`
+          : `Endpoint returned HTTP ${response.status}.`,
+      };
+    } catch (err) {
+      const latencyMs = Date.now() - started;
+      await prisma.externalIntegration
+        .update({
+          where: { id: existing.id },
+          data: { lastSyncAt: new Date(), lastSyncStatus: 'Unreachable' },
+        })
+        .catch(() => {});
+      return {
+        ok: false,
+        latencyMs,
+        status: 0,
+        message: err instanceof Error ? err.message : 'Connection failed',
+      };
+    }
   }
 }

@@ -54,6 +54,10 @@ export function createLeadSourcesRouter(options: CreateIntegrationsRouterOptions
   router.post('/google-sheets/sync', asyncHandler(async (req, res) => {
     sendSuccess(res, await service.syncGoogleSheets(getActor(req)));
   }));
+  router.post('/:sourceKey/test', asyncHandler(async (req, res) => {
+    const { sourceKey } = sourceKeyParamsSchema.parse(req.params);
+    sendSuccess(res, await service.testLeadSourceConnection(sourceKey, getActor(req)));
+  }));
   router.put('/:sourceKey', asyncHandler(async (req, res) => {
     const { sourceKey } = sourceKeyParamsSchema.parse(req.params);
     const dto = upsertLeadSourceDtoSchema.parse(req.body);
@@ -138,6 +142,10 @@ export function createExternalIntegrationsRouter(
   router.post('/:id/sync', asyncHandler(async (req, res) => {
     const { id } = uuidParamsSchema.parse(req.params);
     sendSuccess(res, await service.triggerExternalSync(id, getActor(req)), 201);
+  }));
+  router.post('/:id/test', asyncHandler(async (req, res) => {
+    const { id } = uuidParamsSchema.parse(req.params);
+    sendSuccess(res, await service.testExternalIntegration(id, getActor(req)));
   }));
 
   return router;

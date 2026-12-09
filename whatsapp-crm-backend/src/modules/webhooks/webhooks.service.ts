@@ -148,7 +148,8 @@ export class WebhooksService {
         const phoneNumberId = value.metadata?.phone_number_id;
         const channelAccount = phoneNumberId
           ? await prisma.channelAccount.findFirst({
-              where: { phoneNumberId, channelType: 'WhatsApp' },
+              where: { phoneNumberId, channelType: 'WhatsApp', status: 'connected' },
+              orderBy: { updatedAt: 'desc' },
               select: { id: true, customerId: true },
             })
           : null;

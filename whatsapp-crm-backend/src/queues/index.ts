@@ -1,7 +1,7 @@
-import { Queue, Worker, type Job } from 'bullmq';
+import { Queue, Worker, type ConnectionOptions, type Job } from 'bullmq';
 import type { Logger } from 'pino';
 import type { AppEnv } from '../config/env';
-import { getRedisClient } from '../config/redis';
+import { checkRedisReadiness, createBullRedisConnection } from '../config/redis';
 
 export interface OutboundMessageJobData {
   customerId: string;
@@ -36,6 +36,7 @@ let automationQueue: Queue<AutomationRunJobData> | null = null;
 const activeWorkers: Worker[] = [];
 let registeredHandlers: QueueHandlers = {};
 let queueLogger: Logger | null = null;
+let configuredNodeEnv: AppEnv['NODE_ENV'] = 'development';
 
 export function registerQueueHandlers(handlers: QueueHandlers): void {
   registeredHandlers = { ...registeredHandlers, ...handlers };
@@ -45,32 +46,91 @@ export function clearQueueHandlers(): void {
   registeredHandlers = {};
 }
 
-export function initQueuesAndWorkers(env: AppEnv, logger: Logger): boolean {
+export function getQueueStatus() {
+  return {
+    bullMqActive: Boolean(messageQueue && campaignQueue && automationQueue),
+    workerCount: activeWorkers.length,
+    nodeEnv: configuredNodeEnv,
+  };
+}
+
+function attachWorkerLifecycleLogging<T>(worker: Worker<T>, queueName: string, logger: Logger): void {
+  worker.on('completed', (job) => {
+    logger.debug({ queue: queueName, jobId: job.id }, 'BullMQ job completed');
+  });
+
+  worker.on('failed', (job, err) => {
+    logger.error(
+      {
+        queue: queueName,
+        jobId: job?.id,
+        attemptsMade: job?.attemptsMade,
+        maxAttempts: job?.opts?.attempts,
+        err: err?.message || String(err),
+      },
+      'BullMQ job failed'
+    );
+  });
+
+  worker.on('error', (err) => {
+    logger.error({ queue: queueName, err: err?.message || String(err) }, 'BullMQ worker error');
+  });
+}
+
+export async function initQueuesAndWorkers(env: AppEnv, logger: Logger): Promise<boolean> {
   queueLogger = logger;
+  configuredNodeEnv = env.NODE_ENV;
 
   if (!env.REDIS_URL) {
-    logger.info('REDIS_URL not set; BullMQ queues disabled (using in-process async job runner)');
+    if (env.NODE_ENV === 'production') {
+      throw new Error('REDIS_URL is required in production so background jobs are never lost.');
+    }
+    logger.warn('REDIS_URL not set; BullMQ queues disabled (dev/test in-process async runner only)');
     return false;
   }
 
-  const connection = getRedisClient(env);
-  if (!connection) return false;
+  const readiness = await checkRedisReadiness(env);
+  if (readiness.status !== 'connected') {
+    const message = `Redis readiness check failed (${readiness.status}): ${readiness.detail}`;
+    if (env.NODE_ENV === 'production') {
+      throw new Error(message);
+    }
+    logger.warn(`${message}; falling back to dev/test in-process async runner`);
+    return false;
+  }
 
-  const bullConnection = connection as unknown as import('bullmq').ConnectionOptions;
+  const queueConn = createBullRedisConnection(env) as unknown as ConnectionOptions | null;
+  const workerConn = createBullRedisConnection(env) as unknown as ConnectionOptions | null;
+  if (!queueConn || !workerConn) return false;
 
   messageQueue = new Queue<OutboundMessageJobData>('message-outbound', {
-    connection: bullConnection,
-    defaultJobOptions: { attempts: 3, backoff: { type: 'exponential', delay: 2000 }, removeOnComplete: 100 },
+    connection: queueConn,
+    defaultJobOptions: {
+      attempts: 3,
+      backoff: { type: 'exponential', delay: 2000 },
+      removeOnComplete: { count: 100 },
+      removeOnFail: { count: 500 },
+    },
   });
 
   campaignQueue = new Queue<CampaignDispatchJobData>('campaign-dispatch', {
-    connection: bullConnection,
-    defaultJobOptions: { attempts: 3, backoff: { type: 'exponential', delay: 3000 }, removeOnComplete: 100 },
+    connection: queueConn,
+    defaultJobOptions: {
+      attempts: 3,
+      backoff: { type: 'exponential', delay: 3000 },
+      removeOnComplete: { count: 100 },
+      removeOnFail: { count: 500 },
+    },
   });
 
   automationQueue = new Queue<AutomationRunJobData>('automation-runner', {
-    connection: bullConnection,
-    defaultJobOptions: { attempts: 3, backoff: { type: 'exponential', delay: 2000 }, removeOnComplete: 100 },
+    connection: queueConn,
+    defaultJobOptions: {
+      attempts: 3,
+      backoff: { type: 'exponential', delay: 2000 },
+      removeOnComplete: { count: 100 },
+      removeOnFail: { count: 500 },
+    },
   });
 
   const msgWorker = new Worker<OutboundMessageJobData>(
@@ -82,7 +142,7 @@ export function initQueuesAndWorkers(env: AppEnv, logger: Logger): boolean {
         logger.debug({ jobId: job.id, data: job.data }, 'Processed outbound message job (no handler registered)');
       }
     },
-    { connection: bullConnection }
+    { connection: workerConn }
   );
 
   const campWorker = new Worker<CampaignDispatchJobData>(
@@ -94,7 +154,7 @@ export function initQueuesAndWorkers(env: AppEnv, logger: Logger): boolean {
         logger.debug({ jobId: job.id, data: job.data }, 'Processed campaign dispatch job (no handler registered)');
       }
     },
-    { connection: bullConnection }
+    { connection: workerConn }
   );
 
   const autoWorker = new Worker<AutomationRunJobData>(
@@ -106,16 +166,26 @@ export function initQueuesAndWorkers(env: AppEnv, logger: Logger): boolean {
         logger.debug({ jobId: job.id, data: job.data }, 'Processed automation runner job (no handler registered)');
       }
     },
-    { connection: bullConnection }
+    { connection: workerConn }
   );
 
-  [msgWorker, campWorker, autoWorker].forEach((w) => {
-    w.on('error', (err) => logger.warn({ err }, 'BullMQ worker warning'));
-    activeWorkers.push(w);
-  });
+  attachWorkerLifecycleLogging(msgWorker, 'message-outbound', logger);
+  attachWorkerLifecycleLogging(campWorker, 'campaign-dispatch', logger);
+  attachWorkerLifecycleLogging(autoWorker, 'automation-runner', logger);
+  activeWorkers.push(msgWorker, campWorker, autoWorker);
 
-  logger.info('BullMQ queues and workers initialized');
+  await Promise.all([msgWorker.waitUntilReady(), campWorker.waitUntilReady(), autoWorker.waitUntilReady()]);
+
+  logger.info('Redis verified and BullMQ queues/workers ready');
   return true;
+}
+
+function assertQueueAvailableInProduction(queueName: string): void {
+  if (configuredNodeEnv === 'production') {
+    const err = new Error(`BullMQ queue "${queueName}" is unavailable because Redis is not initialized.`);
+    queueLogger?.error({ queue: queueName, err: err.message }, 'Refusing silent job drop in production');
+    throw err;
+  }
 }
 
 export async function enqueueMessageJob(data: OutboundMessageJobData): Promise<{ queued: boolean }> {
@@ -123,6 +193,7 @@ export async function enqueueMessageJob(data: OutboundMessageJobData): Promise<{
     await messageQueue.add('send-outbound', data);
     return { queued: true };
   }
+  assertQueueAvailableInProduction('message-outbound');
   if (registeredHandlers.onMessageJob) {
     const handler = registeredHandlers.onMessageJob;
     setImmediate(() => {
@@ -139,6 +210,7 @@ export async function enqueueCampaignJob(data: CampaignDispatchJobData): Promise
     await campaignQueue.add('dispatch-campaign', data);
     return { queued: true };
   }
+  assertQueueAvailableInProduction('campaign-dispatch');
   if (registeredHandlers.onCampaignJob) {
     const handler = registeredHandlers.onCampaignJob;
     setImmediate(() => {
@@ -155,6 +227,7 @@ export async function enqueueAutomationJob(data: AutomationRunJobData): Promise<
     await automationQueue.add('run-automation', data);
     return { queued: true };
   }
+  assertQueueAvailableInProduction('automation-runner');
   if (registeredHandlers.onAutomationJob) {
     const handler = registeredHandlers.onAutomationJob;
     setImmediate(() => {
@@ -167,8 +240,8 @@ export async function enqueueAutomationJob(data: AutomationRunJobData): Promise<
 }
 
 export async function shutdownQueues(): Promise<void> {
+  await Promise.allSettled(activeWorkers.map((w) => w.close()));
   await Promise.allSettled([
-    ...activeWorkers.map((w) => w.close()),
     messageQueue?.close(),
     campaignQueue?.close(),
     automationQueue?.close(),

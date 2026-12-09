@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { ACTIVE_ROLES, DASHBOARD_TIERS, type ActiveRole, type DashboardTier } from '../../common/constants/roles';
+import { DASHBOARD_TIERS, type ActiveRole, type DashboardTier } from '../../common/constants/roles';
 import {
   BadRequestError,
   ConflictError,
@@ -8,14 +8,21 @@ import {
 import { buildCsv } from '../../common/utils/csv';
 import { buildPaginationMeta } from '../../common/utils/pagination';
 import { getPrismaClient } from '../../config/database';
+import { realtimeEmitter } from '../../realtime/socket';
 import type {
   AssignLeadDto,
+  BulkImportLeadsDto,
   CreateLeadDto,
   CreateLeadNoteDto,
   ListLeadsQuery,
   MergeLeadDto,
   UpdateLeadDto,
 } from './leads.dto';
+import {
+  normalizeLeadPhoneE164,
+  upsertSharedLeadSafe,
+  type SharedLeadDuplicateStrategy,
+} from './sharedLead.utils';
 
 export interface LeadActorContext {
   userId: string;
@@ -26,25 +33,29 @@ export interface LeadActorContext {
   userAgent?: string;
 }
 
+const LEAD_INCLUDE = {
+  assignedUser: { select: { id: true, name: true, email: true } },
+  createdByUser: { select: { id: true, name: true, email: true } },
+  customer: { select: { id: true, companyName: true } },
+};
+
 export class LeadsService {
   constructor(private readonly getPrisma: () => PrismaClient = getPrismaClient) {}
 
-  private resolveCustomerId(dtoCustomerId: string | undefined, actor: LeadActorContext): string {
-    const customerId =
-      actor.role === ACTIVE_ROLES.SUPER_ADMIN
-        ? (dtoCustomerId ?? actor.tenantCustomerId)
-        : actor.tenantCustomerId;
-
-    if (!customerId) {
-      throw new BadRequestError('customerId is required');
+  private buildAgentOrConditions(actor: LeadActorContext): Prisma.LeadWhereInput[] {
+    const conditions: Prisma.LeadWhereInput[] = [{ assignedTo: actor.userId }];
+    if (actor.tenantCustomerId) {
+      conditions.push({ assignedTo: null, customerId: actor.tenantCustomerId });
     }
-    return customerId;
+    return conditions;
   }
 
   private buildScopedWhere(query: Partial<ListLeadsQuery>, actor: LeadActorContext): Prisma.LeadWhereInput {
     const where: Prisma.LeadWhereInput = {
       deletedAt: null,
-      ...(actor.tenantCustomerId ? { customerId: actor.tenantCustomerId } : {}),
+      ...(query.customerId ? { customerId: query.customerId } : {}),
+      ...(query.createdByUserId ? { createdByUserId: query.createdByUserId } : {}),
+      ...(query.unassignedOnly ? { assignedTo: null } : {}),
       ...(query.stage ? { stage: query.stage } : {}),
       ...(query.source ? { source: query.source } : {}),
       ...(query.assignedTo ? { assignedTo: query.assignedTo } : {}),
@@ -53,6 +64,7 @@ export class LeadsService {
             OR: [
               { name: { contains: query.search, mode: 'insensitive' } },
               { phone: { contains: query.search, mode: 'insensitive' } },
+              { phoneNormalized: { contains: query.search, mode: 'insensitive' } },
               { email: { contains: query.search, mode: 'insensitive' } },
               { companyName: { contains: query.search, mode: 'insensitive' } },
             ],
@@ -61,11 +73,7 @@ export class LeadsService {
     };
 
     if (actor.dashboardTier === DASHBOARD_TIERS.AGENT) {
-      where.AND = [
-        {
-          OR: [{ assignedTo: actor.userId }, { assignedTo: null }],
-        },
-      ];
+      where.AND = [{ OR: this.buildAgentOrConditions(actor) }];
     }
 
     return where;
@@ -82,9 +90,7 @@ export class LeadsService {
         skip,
         take: query.limit,
         orderBy: { createdAt: 'desc' },
-        include: {
-          assignedUser: { select: { id: true, name: true, email: true } },
-        },
+        include: LEAD_INCLUDE,
       }),
       prisma.lead.count({ where }),
     ]);
@@ -97,19 +103,14 @@ export class LeadsService {
 
   async create(dto: CreateLeadDto, actor: LeadActorContext) {
     const prisma = this.getPrisma();
-    const customerId = this.resolveCustomerId(dto.customerId, actor);
+    const originCustomerId =
+      dto.customerId === undefined ? actor.tenantCustomerId ?? null : dto.customerId;
 
-    const existing = await prisma.lead.findFirst({
-      where: { customerId, phone: dto.phone, deletedAt: null },
-      select: { id: true },
-    });
-    if (existing) {
-      throw new ConflictError('A lead with this phone number already exists in this workspace');
-    }
-
-    return prisma.lead.create({
-      data: {
-        customerId,
+    const result = await upsertSharedLeadSafe(
+      prisma,
+      {
+        customerId: originCustomerId,
+        createdByUserId: actor.userId,
         assignedTo:
           actor.dashboardTier === DASHBOARD_TIERS.AGENT ? actor.userId : (dto.assignedTo ?? null),
         name: dto.name,
@@ -121,9 +122,114 @@ export class LeadsService {
         source: dto.source,
         stage: dto.stage,
         consentStatus: dto.consentStatus,
-        ...(dto.consentStatus === 'Opted_In' ? { consentDate: new Date() } : {}),
+        nextFollowupAt: dto.nextFollowupAt ?? null,
+        attribution: {
+          externalLeadId: dto.externalLeadId ?? null,
+          externalCampaignId: dto.externalCampaignId ?? null,
+          externalCampaignName: dto.externalCampaignName ?? null,
+          externalAdId: dto.externalAdId ?? null,
+          externalFormId: dto.externalFormId ?? null,
+        },
       },
-    });
+      'strict_conflict'
+    );
+
+    if (result.leadCreated) {
+      realtimeEmitter.emitToSharedLeadAdmins('lead:created', result.lead);
+    }
+    return result.lead;
+  }
+
+  async bulkImport(dto: BulkImportLeadsDto, actor: LeadActorContext) {
+    const prisma = this.getPrisma();
+    const strategyMap: Record<BulkImportLeadsDto['duplicateStrategy'], SharedLeadDuplicateStrategy> = {
+      skip: 'skip',
+      update: 'update',
+      merge: 'merge_preserve',
+    };
+    const strategy = strategyMap[dto.duplicateStrategy];
+    const originCustomerId = actor.tenantCustomerId ?? null;
+
+    let imported = 0;
+    let updated = 0;
+    let merged = 0;
+    let skipped = 0;
+    const duplicates: Array<{ phone: string; existingLeadId: string; name: string }> = [];
+
+    for (const row of dto.leads) {
+      const normalizedPhone = normalizeLeadPhoneE164(row.phone);
+      if (!normalizedPhone) {
+        skipped += 1;
+        continue;
+      }
+
+      const res = await upsertSharedLeadSafe(
+        prisma,
+        {
+          customerId: originCustomerId,
+          createdByUserId: actor.userId,
+          name: row.name,
+          phone: normalizedPhone,
+          email: row.email ?? null,
+          companyName: row.companyName ?? null,
+          country: row.country ?? null,
+          interestedCountry: row.interestedCountry ?? null,
+          source: row.source || dto.source || 'CSV Import',
+          stage: row.stage ?? 'New',
+          consentStatus: row.consentStatus ?? 'Consent_Pending',
+          attribution: {
+            externalCampaignId: row.externalCampaignId ?? null,
+            externalCampaignName: row.externalCampaignName ?? null,
+            externalAdId: row.externalAdId ?? null,
+            externalFormId: row.externalFormId ?? null,
+          },
+        },
+        strategy
+      );
+
+      if (res.action === 'created') imported += 1;
+      else if (res.action === 'updated') {
+        updated += 1;
+        duplicates.push({ phone: normalizedPhone, existingLeadId: res.lead.id, name: res.lead.name });
+      } else if (res.action === 'merged') {
+        merged += 1;
+        duplicates.push({ phone: normalizedPhone, existingLeadId: res.lead.id, name: res.lead.name });
+      } else {
+        skipped += 1;
+        duplicates.push({ phone: normalizedPhone, existingLeadId: res.lead.id, name: res.lead.name });
+      }
+    }
+
+    if (typeof (prisma as unknown as { importExportJob?: { create?: unknown } }).importExportJob?.create === 'function') {
+      await prisma.importExportJob
+        .create({
+          data: {
+            customerId: originCustomerId,
+            userId: actor.userId,
+            jobType: 'import',
+            module: 'leads',
+            status: 'completed',
+            totalRows: dto.leads.length,
+            processedRows: imported + updated + merged,
+            failedRows: skipped,
+            completedAt: new Date(),
+          },
+        })
+        .catch(() => {});
+    }
+
+    if (imported > 0) {
+      realtimeEmitter.emitToSharedLeadAdmins('lead:bulk_imported', { imported });
+    }
+
+    return {
+      imported,
+      updated,
+      merged,
+      skipped,
+      duplicates: duplicates.slice(0, 50),
+      total: dto.leads.length,
+    };
   }
 
   private async findScopedLead(id: string, actor: LeadActorContext) {
@@ -131,11 +237,8 @@ export class LeadsService {
     const where: Prisma.LeadWhereInput = {
       id,
       deletedAt: null,
-      ...(actor.role !== ACTIVE_ROLES.SUPER_ADMIN && actor.tenantCustomerId
-        ? { customerId: actor.tenantCustomerId }
-        : {}),
       ...(actor.dashboardTier === DASHBOARD_TIERS.AGENT
-        ? { OR: [{ assignedTo: actor.userId }, { assignedTo: null }] }
+        ? { OR: this.buildAgentOrConditions(actor) }
         : {}),
     };
 
@@ -149,12 +252,16 @@ export class LeadsService {
   async update(id: string, dto: UpdateLeadDto, actor: LeadActorContext) {
     const prisma = this.getPrisma();
     await this.findScopedLead(id, actor);
+    const phoneNormalized = dto.phone !== undefined ? normalizeLeadPhoneE164(dto.phone) : undefined;
+    if (dto.phone !== undefined && !phoneNormalized) {
+      throw new BadRequestError('Valid phone number is required');
+    }
 
     return prisma.lead.update({
       where: { id },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
-        ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
+        ...(dto.phone !== undefined ? { phone: phoneNormalized, phoneNormalized } : {}),
         ...(dto.email !== undefined ? { email: dto.email } : {}),
         ...(dto.companyName !== undefined ? { companyName: dto.companyName } : {}),
         ...(dto.country !== undefined ? { country: dto.country } : {}),
@@ -172,17 +279,31 @@ export class LeadsService {
     });
   }
 
-  async assign(id: string, dto: AssignLeadDto, actor: LeadActorContext) {
+  async claim(id: string, actor: LeadActorContext) {
     const prisma = this.getPrisma();
     const lead = await this.findScopedLead(id, actor);
 
+    if (lead.assignedTo && lead.assignedTo !== actor.userId) {
+      throw new ConflictError('Lead is already assigned to another team member');
+    }
+
+    return prisma.lead.update({
+      where: { id: lead.id },
+      data: { assignedTo: actor.userId },
+    });
+  }
+
+  async assign(id: string, dto: AssignLeadDto, actor: LeadActorContext) {
+    const prisma = this.getPrisma();
+    await this.findScopedLead(id, actor);
+
     if (dto.assignedTo) {
       const targetUser = await prisma.user.findFirst({
-        where: { id: dto.assignedTo, customerId: lead.customerId, deletedAt: null },
+        where: { id: dto.assignedTo, deletedAt: null },
         select: { id: true },
       });
       if (!targetUser) {
-        throw new BadRequestError('Assigned user does not belong to this workspace');
+        throw new BadRequestError('Assigned user not found or inactive');
       }
     }
 
@@ -198,7 +319,7 @@ export class LeadsService {
 
     return prisma.leadNote.create({
       data: {
-        customerId: lead.customerId,
+        customerId: lead.customerId ?? actor.tenantCustomerId ?? null,
         leadId: lead.id,
         userId: actor.userId,
         content: dto.content,
@@ -215,22 +336,43 @@ export class LeadsService {
     const targetLead = await this.findScopedLead(targetId, actor);
     const sourceLead = await this.findScopedLead(dto.sourceLeadId, actor);
 
-    if (targetLead.customerId !== sourceLead.customerId) {
-      throw new BadRequestError('Cannot merge leads across different workspaces');
-    }
+    const existingMeta =
+      targetLead.attributionMeta &&
+      typeof targetLead.attributionMeta === 'object' &&
+      !Array.isArray(targetLead.attributionMeta)
+        ? (targetLead.attributionMeta as Record<string, unknown>)
+        : {};
+    const existingMerged = Array.isArray(existingMeta.legacyMergedSources)
+      ? (existingMeta.legacyMergedSources as Array<Record<string, unknown>>)
+      : [];
+
+    const mergedMeta = {
+      ...existingMeta,
+      legacyMergedSources: [
+        ...existingMerged,
+        {
+          leadId: sourceLead.id,
+          source: sourceLead.source,
+          customerId: sourceLead.customerId,
+          externalCampaignId: sourceLead.externalCampaignId,
+          externalCampaignName: sourceLead.externalCampaignName,
+          mergedAt: new Date().toISOString(),
+        },
+      ],
+    } as Prisma.InputJsonValue;
 
     const now = new Date();
     return prisma.$transaction(async (tx) => {
       await tx.leadNote.updateMany({
-        where: { leadId: sourceLead.id, customerId: targetLead.customerId },
+        where: { leadId: sourceLead.id },
         data: { leadId: targetLead.id },
       });
       await tx.contact.updateMany({
-        where: { leadId: sourceLead.id, customerId: targetLead.customerId },
+        where: { leadId: sourceLead.id },
         data: { leadId: targetLead.id },
       });
       await tx.conversation.updateMany({
-        where: { leadId: sourceLead.id, customerId: targetLead.customerId },
+        where: { leadId: sourceLead.id },
         data: { leadId: targetLead.id },
       });
 
@@ -245,12 +387,18 @@ export class LeadsService {
           email: targetLead.email ?? sourceLead.email,
           companyName: targetLead.companyName ?? sourceLead.companyName,
           country: targetLead.country ?? sourceLead.country,
+          interestedCountry: targetLead.interestedCountry ?? sourceLead.interestedCountry,
+          externalCampaignId: targetLead.externalCampaignId ?? sourceLead.externalCampaignId,
+          externalCampaignName: targetLead.externalCampaignName ?? sourceLead.externalCampaignName,
+          externalAdId: targetLead.externalAdId ?? sourceLead.externalAdId,
+          externalFormId: targetLead.externalFormId ?? sourceLead.externalFormId,
+          attributionMeta: mergedMeta,
         },
       });
 
       await tx.auditLog.create({
         data: {
-          customerId: targetLead.customerId,
+          customerId: targetLead.customerId ?? actor.tenantCustomerId ?? null,
           actorUserId: actor.userId,
           action: 'LEAD_MERGE',
           resourceType: 'Lead',
@@ -284,7 +432,7 @@ export class LeadsService {
     });
 
     return buildCsv(
-      ['ID', 'Name', 'Phone', 'Email', 'Company', 'Source', 'Stage', 'ConsentStatus', 'CreatedAt'],
+      ['ID', 'Name', 'Phone', 'Email', 'Company', 'Source', 'Campaign', 'Stage', 'ConsentStatus', 'CreatedAt'],
       leads.map((l) => [
         l.id,
         l.name,
@@ -292,6 +440,7 @@ export class LeadsService {
         l.email,
         l.companyName,
         l.source,
+        l.externalCampaignName || l.externalCampaignId || '',
         l.stage,
         l.consentStatus,
         l.createdAt instanceof Date ? l.createdAt.toISOString() : l.createdAt,

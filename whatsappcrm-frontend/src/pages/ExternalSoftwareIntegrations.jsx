@@ -402,16 +402,21 @@ const ExternalSoftwareIntegrations = () => {
 
     const activeIntegrations = useMemo(() => {
         if (!activeCustomer) return [];
+        if (apiMode) {
+            return externalIntegrationsByCustomer[activeCustomer.id] || [];
+        }
         return (
             externalIntegrationsByCustomer[activeCustomer.id] ||
             buildDefaultIntegrationsForCustomer(activeCustomer)
         );
-    }, [externalIntegrationsByCustomer, activeCustomer]);
+    }, [externalIntegrationsByCustomer, activeCustomer, apiMode]);
 
     const customerSummaryRows = useMemo(() => {
         if (!isSuperAdmin) return [];
         return customers.map((c) => {
-            const list = externalIntegrationsByCustomer[c.id] || buildDefaultIntegrationsForCustomer(c);
+            const list = apiMode
+                ? (externalIntegrationsByCustomer[c.id] || [])
+                : (externalIntegrationsByCustomer[c.id] || buildDefaultIntegrationsForCustomer(c));
             const connected = list.filter((i) => i.connected && i.enabled).length;
             const totalSuccess = list.reduce((s, i) => s + (Number(i.successCount) || 0), 0);
             const totalFailed = list.reduce((s, i) => s + (Number(i.failedCount) || 0), 0);
@@ -613,21 +618,27 @@ const ExternalSoftwareIntegrations = () => {
         await new Promise((r) => setTimeout(r, 150));
         setSyncProgress(100);
 
-        const res = runExternalSoftwareSync(activeCustomerId, softwareId, simulateSyncError);
-        setSyncingSoftwareId(null);
-
-        if (res?.ok) {
-            setLastSyncBanner({
-                softwareName: res.logEntry.softwareName,
-                successRecords: res.batchSuccess,
-                failedRecords: res.batchFailed,
-                status: res.logEntry.status,
-            });
-            if (res.batchFailed > 0) {
-                toast.warning(`Partial sync: ${res.batchSuccess} synced, ${res.batchFailed} failed`);
+        try {
+            const res = await runExternalSoftwareSync(activeCustomerId, softwareId, simulateSyncError);
+            if (res?.ok) {
+                setLastSyncBanner({
+                    softwareName: res.logEntry?.softwareName || 'External Software',
+                    successRecords: res.batchSuccess,
+                    failedRecords: res.batchFailed,
+                    status: res.logEntry?.status || 'Success',
+                });
+                if (res.batchFailed > 0) {
+                    toast.warning(`Partial sync: ${res.batchSuccess} synced, ${res.batchFailed} failed`);
+                } else {
+                    toast.success(`Synced ${res.batchSuccess} records from ${res.logEntry?.softwareName || 'External Software'}`);
+                }
             } else {
-                toast.success(`Synced ${res.batchSuccess} records from ${res.logEntry.softwareName}`);
+                toast.error(res?.message || 'Sync failed.');
             }
+        } catch (err) {
+            toast.error(err?.message || 'Sync failed.');
+        } finally {
+            setSyncingSoftwareId(null);
         }
     };
 
@@ -647,15 +658,19 @@ const ExternalSoftwareIntegrations = () => {
                 integration={configModalTarget}
                 customerName={activeCustomer?.companyName || 'Customer Workspace'}
                 onClose={() => setConfigModalTarget(null)}
-                onSave={(softwareId, updates) => {
-                    updateExternalIntegration(activeCustomerId, softwareId, updates);
-                    toast.success(`${updates.softwareName} configuration saved.`);
-                    setConfigModalTarget(null);
+                onSave={async (softwareId, updates) => {
+                    try {
+                        await updateExternalIntegration(activeCustomerId, softwareId, updates);
+                        toast.success(`${updates.softwareName} configuration saved.`);
+                        setConfigModalTarget(null);
+                    } catch (err) {
+                        toast.error(err?.message || 'Failed to save configuration.');
+                    }
                 }}
-                onTestConnection={(softwareId, simulateFail) => {
-                    const res = testExternalIntegrationConnection(activeCustomerId, softwareId, simulateFail);
-                    if (res.ok) toast.success('Simulated external connection succeeded.');
-                    else toast.error('Simulated external connection failed.');
+                onTestConnection={async (softwareId, simulateFail) => {
+                    const res = await testExternalIntegrationConnection(activeCustomerId, softwareId, simulateFail);
+                    if (res.ok) toast.success(res.message || 'External connection succeeded.');
+                    else toast.error(res.message || 'External connection failed.');
                     return res;
                 }}
             />
@@ -1092,9 +1107,10 @@ const ExternalSoftwareIntegrations = () => {
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => {
-                                            const res = testExternalIntegrationConnection(activeCustomerId, sw.id, false);
-                                            if (res.ok) toast.success(`${sw.shortName} test succeeded.`);
+                                        onClick={async () => {
+                                            const res = await testExternalIntegrationConnection(activeCustomerId, sw.id, false);
+                                            if (res.ok) toast.success(res.message || `${sw.shortName || sw.softwareName} test succeeded.`);
+                                            else toast.error(res.message || `${sw.shortName || sw.softwareName} test failed.`);
                                         }}
                                         className="min-h-[38px] py-2 px-2 rounded-xl bg-[#111318] border border-[#2D333B] hover:border-emerald-500 text-xs font-bold text-emerald-300 flex items-center justify-center gap-1 transition-colors"
                                     >

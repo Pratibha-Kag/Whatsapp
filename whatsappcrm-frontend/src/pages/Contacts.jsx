@@ -28,6 +28,7 @@ import useAppStore, { getRolePath, normalizeRoleKey } from '../store/useStore';
 import { isApiAuthEnabled } from '../services/api';
 import useWhatsAppStore from '../store/useWhatsAppStore';
 import { exportRowsToCsv, phonesMatch, resolveScopedCustomerId } from '../lib/crmUtils';
+import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
 import { toast } from '../components/ui/Toast';
 
 const CHANNEL_BADGES = {
@@ -100,7 +101,7 @@ const Contacts = () => {
     const [activeTab, setActiveTab] = useState('Profile');
     const [contactFormOpen, setContactFormOpen] = useState(false);
     const [editingContact, setEditingContact] = useState(null);
-    const [contactForm, setContactForm] = useState({ name: '', phone: '', email: '', companyName: '', label: '', dateOfBirth: '' });
+    const [contactForm, setContactForm] = useState({ name: '', phone: '', email: '', companyName: '', label: '', dateOfBirth: '', source: 'Manual', consentStatus: 'Opted In' });
     const [isSavingContact, setIsSavingContact] = useState(false);
     const [importModalOpen, setImportModalOpen] = useState(false);
     const [importRows, setImportRows] = useState([]);
@@ -214,6 +215,10 @@ const Contacts = () => {
             toast.error('Name and phone are required.');
             return;
         }
+        if (isSuperAdmin && !editingContact && (scopedCustomerId === 'All' || scopedCustomerId === '__unassigned__')) {
+            toast.error('Please select a specific Customer Workspace in the filter before creating a contact.');
+            return;
+        }
         setIsSavingContact(true);
         try {
             const payload = {
@@ -248,19 +253,12 @@ const Contacts = () => {
         }
     };
 
-    const handleCsvFileChange = (e) => {
+    const handleCsvFileChange = async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-            const text = String(ev.target?.result || '');
-            const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-            if (lines.length < 2) {
-                toast.error('CSV must include a header row and at least one contact row.');
-                return;
-            }
-            const splitLine = (line) => line.split(',').map((v) => v.replace(/^"|"$/g, '').trim());
-            const headers = splitLine(lines[0]).map((h) => h.toLowerCase());
+        try {
+            const { headers: rawHeaders, rows } = await parseSpreadsheetFile(file);
+            const headers = rawHeaders.map((h) => String(h || '').trim().toLowerCase());
             const idx = (keys) => headers.findIndex((h) => keys.some((k) => h.includes(k)));
             const nameIdx = idx(['name', 'full']);
             const phoneIdx = idx(['phone', 'mobile', 'whatsapp']);
@@ -270,32 +268,34 @@ const Contacts = () => {
             const dobIdx = idx(['dob', 'birth']);
 
             if (phoneIdx < 0) {
-                toast.error('CSV header must contain a Phone / Mobile / WhatsApp column.');
+                toast.error('File header must contain a Phone / Mobile / WhatsApp column.');
                 return;
             }
 
-            const parsed = lines.slice(1).map((line) => {
-                const cols = splitLine(line);
-                return {
-                    name: (nameIdx >= 0 ? cols[nameIdx] : '') || 'Contact',
-                    phone: cols[phoneIdx] || '',
-                    email: emailIdx >= 0 && cols[emailIdx] ? cols[emailIdx] : null,
-                    companyName: companyIdx >= 0 && cols[companyIdx] ? cols[companyIdx] : null,
-                    label: labelIdx >= 0 && cols[labelIdx] ? cols[labelIdx] : null,
-                    dateOfBirth: dobIdx >= 0 && cols[dobIdx] ? cols[dobIdx] : null,
-                };
-            }).filter((r) => r.phone.length >= 6);
+            const parsed = rows.map((cols) => ({
+                name: (nameIdx >= 0 ? String(cols[nameIdx] || '').trim() : '') || 'Contact',
+                phone: String(cols[phoneIdx] || '').trim(),
+                email: emailIdx >= 0 && cols[emailIdx] ? String(cols[emailIdx]).trim() : null,
+                companyName: companyIdx >= 0 && cols[companyIdx] ? String(cols[companyIdx]).trim() : null,
+                label: labelIdx >= 0 && cols[labelIdx] ? String(cols[labelIdx]).trim() : null,
+                dateOfBirth: dobIdx >= 0 && cols[dobIdx] ? String(cols[dobIdx]).trim() : null,
+            })).filter((r) => r.phone.length >= 6);
 
             setImportRows(parsed);
             if (parsed.length === 0) {
-                toast.warning('No valid phone numbers found in CSV.');
+                toast.warning('No valid phone numbers found in file.');
             }
-        };
-        reader.readAsText(file);
+        } catch (err) {
+            toast.error(err?.message || 'Failed to parse spreadsheet file.');
+        }
     };
 
     const handleConfirmImport = async () => {
         if (importRows.length === 0) return;
+        if (isSuperAdmin && (scopedCustomerId === 'All' || scopedCustomerId === '__unassigned__')) {
+            toast.error('Please select a specific Customer Workspace in the filter before importing contacts.');
+            return;
+        }
         setIsImporting(true);
         try {
             const res = await bulkImportContacts(importRows, scopedCustomerId);
@@ -1081,6 +1081,20 @@ const Contacts = () => {
                                     <input type="text" placeholder="VIP, Lead, Customer" value={contactForm.label} onChange={(e) => setContactForm((p) => ({ ...p, label: e.target.value }))} className="glass-input w-full rounded-xl px-3 py-2 text-sm text-[#182B36]" />
                                 </div>
                             </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="font-bold text-[#486581] block mb-1">Source</label>
+                                    <input type="text" placeholder="Manual, WhatsApp, Website" value={contactForm.source || ''} onChange={(e) => setContactForm((p) => ({ ...p, source: e.target.value }))} className="glass-input w-full rounded-xl px-3 py-2 text-sm text-[#182B36]" />
+                                </div>
+                                <div>
+                                    <label className="font-bold text-[#486581] block mb-1">Consent Status</label>
+                                    <select value={contactForm.consentStatus || 'Opted In'} onChange={(e) => setContactForm((p) => ({ ...p, consentStatus: e.target.value }))} className="glass-input w-full rounded-xl px-3 py-2 text-sm text-[#182B36]">
+                                        <option value="Opted In">Opted In</option>
+                                        <option value="Consent Pending">Consent Pending</option>
+                                        <option value="Opted Out">Opted Out</option>
+                                    </select>
+                                </div>
+                            </div>
                         </div>
                         <div className="flex items-center justify-end gap-2 pt-2 border-t border-sky-100/70">
                             <button type="button" onClick={() => setContactFormOpen(false)} className="glass-btn-secondary px-4 py-2 rounded-xl text-xs font-bold">Cancel</button>
@@ -1097,17 +1111,17 @@ const Contacts = () => {
                 <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md z-50 flex items-center justify-center p-4">
                     <div className="w-full max-w-lg glass-modal-dialog rounded-2xl p-6 space-y-4 shadow-2xl">
                         <div className="flex items-center justify-between border-b border-sky-100/70 pb-3">
-                            <h2 className="text-lg font-extrabold text-[#182B36]">Import Contacts (CSV)</h2>
+                            <h2 className="text-lg font-extrabold text-[#182B36]">Import Contacts (CSV / Excel)</h2>
                             <button type="button" onClick={() => setImportModalOpen(false)} className="p-1 text-[#486581] hover:text-[#182B36]">
                                 <X size={18} />
                             </button>
                         </div>
                         <p className="text-xs text-[#486581]">
-                            Upload a CSV file with columns: <span className="font-bold text-[#182B36]">Name, Phone, Email, Company, Label, DOB</span> (Phone is required).
+                            Upload a CSV or Excel file (.csv, .xlsx, .xls) with columns: <span className="font-bold text-[#182B36]">Name, Phone, Email, Company, Label, DOB</span> (Phone is required).
                         </p>
                         <input
                             type="file"
-                            accept=".csv,text/csv"
+                            accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
                             onChange={handleCsvFileChange}
                             className="block w-full text-xs text-[#182B36] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#0085F5] file:text-white hover:file:bg-[#0072D6]"
                         />

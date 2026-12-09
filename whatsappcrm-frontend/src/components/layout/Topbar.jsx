@@ -126,8 +126,11 @@ const Topbar = () => {
             .slice(0, 4);
 
         const visibleLeads = (leads || []).filter((l) => {
-            if (!isSuperAdmin && scopedTenantId !== 'All' && l.customerId !== scopedTenantId) return false;
-            if (isAgent && l.assigned_to && l.assigned_to !== user?.id) return false;
+            if (isAgent) {
+                const isMine = l.assigned_to && l.assigned_to === user?.id;
+                const isOwnTenantUnassigned = !l.assigned_to && scopedTenantId !== 'All' && l.customerId === scopedTenantId;
+                if (!isMine && !isOwnTenantUnassigned) return false;
+            }
             return (
                 String(l.name || '').toLowerCase().includes(q) ||
                 String(l.phone || '').toLowerCase().includes(q) ||

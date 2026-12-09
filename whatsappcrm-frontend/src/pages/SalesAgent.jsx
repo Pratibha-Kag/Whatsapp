@@ -41,8 +41,12 @@ const SalesAgent = () => {
 
     const apiMode = isApiAuthEnabled();
     const [kbTitle, setKbTitle] = useState('');
-    const [kbType, setKbType] = useState('FAQ');
+    const [kbType, setKbType] = useState(apiMode ? 'faq' : 'FAQ');
     const [kbContent, setKbContent] = useState('');
+    const [instructionsDraft, setInstructionsDraft] = useState('');
+    const [capDraft, setCapDraft] = useState(50);
+    const [savingInstructions, setSavingInstructions] = useState(false);
+    const [savingCap, setSavingCap] = useState(false);
 
     const [userInput, setUserInput] = useState('');
     const [actionNotice, setActionNotice] = useState(null);
@@ -54,6 +58,34 @@ const SalesAgent = () => {
     useEffect(() => {
         fetchAiAgent();
     }, [fetchAiAgent]);
+
+    useEffect(() => {
+        setInstructionsDraft(config.businessGuidelines || '');
+        setCapDraft(config.monthlySpendCapUsd ?? 50);
+    }, [config.businessGuidelines, config.monthlySpendCapUsd]);
+
+    const handleSaveInstructions = async () => {
+        setSavingInstructions(true);
+        try {
+            await updateConfig({ businessGuidelines: instructionsDraft.trim() });
+            setActionNotice({ type: 'success', text: 'AI instructions saved for live WhatsApp replies.' });
+            setTimeout(() => setActionNotice(null), 3500);
+        } finally {
+            setSavingInstructions(false);
+        }
+    };
+
+    const handleSaveCap = async () => {
+        const parsed = Math.max(1, Number(capDraft) || 50);
+        setSavingCap(true);
+        try {
+            await updateConfig({ monthlySpendCapUsd: parsed });
+            setActionNotice({ type: 'success', text: `Monthly AI spend cap updated to $${parsed}.` });
+            setTimeout(() => setActionNotice(null), 3500);
+        } finally {
+            setSavingCap(false);
+        }
+    };
 
     // Scroll to bottom of chat
     useEffect(() => {
@@ -122,37 +154,39 @@ const SalesAgent = () => {
                 <div className="min-w-0">
                     <h1 className="text-xl sm:text-[22px] font-bold flex items-center gap-2 flex-wrap leading-tight">
                         <Sparkles className="w-5 h-5 text-[#8B5CF6] shrink-0" />
-                        <span>Sales Agent</span>
+                        <span>{apiMode ? 'WhatsApp AI Agent' : 'Sales Agent'}</span>
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#8B5CF6]/20 text-[#8B5CF6] border border-[#8B5CF6]/30 shrink-0">
-                            {apiMode ? 'AI Assistant • Global OpenAI' : 'AI Assistant • Simulated'}
+                            {apiMode ? 'Auto-Reply • Global OpenAI' : 'AI Assistant • Simulated'}
                         </span>
                     </h1>
                     <p className="text-xs sm:text-[13px] text-slate-400 mt-1 leading-relaxed break-words">
                         {apiMode
-                            ? 'Configure your AI sales assistant powered by the platform OpenAI engine and workspace knowledge base.'
+                            ? 'Turn WhatsApp AI auto-replies ON/OFF, set your monthly budget cap, and add business FAQs & reply instructions.'
                             : 'Configure your AI sales assistant powered by OpenAI ChatGPT or Moonshot Kimi.'}
                     </p>
                 </div>
 
-                <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2.5 w-full md:w-auto shrink-0">
-                    <button
-                        type="button"
-                        onClick={() => openConfigModal('provider')}
-                        className="w-full sm:w-auto h-full min-h-[42px] px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#8B5CF6] hover:bg-[#7C3AED] transition-colors shadow-lg shadow-[#8B5CF6]/20 flex items-center justify-center gap-1.5 text-center leading-tight"
-                    >
-                        <Cpu className="w-3.5 h-3.5 shrink-0" />
-                        <span>Configure AI Engine</span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => handleTestConnection(config.selectedProvider)}
-                        disabled={connectionTesting}
-                        className="w-full sm:w-auto h-full min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white bg-[#1C1F26] border border-[#2D333B] hover:border-[#8B5CF6]/40 transition-all flex items-center justify-center gap-1.5 text-center leading-tight"
-                    >
-                        <Zap className={`w-3.5 h-3.5 shrink-0 ${connectionTesting ? 'animate-spin text-purple-400' : 'text-purple-400'}`} />
-                        <span>{connectionTesting ? 'Testing...' : 'Test Connection'}</span>
-                    </button>
-                </div>
+                {!apiMode && (
+                    <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2.5 w-full md:w-auto shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => openConfigModal('provider')}
+                            className="w-full sm:w-auto h-full min-h-[42px] px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#8B5CF6] hover:bg-[#7C3AED] transition-colors shadow-lg shadow-[#8B5CF6]/20 flex items-center justify-center gap-1.5 text-center leading-tight"
+                        >
+                            <Cpu className="w-3.5 h-3.5 shrink-0" />
+                            <span>Configure AI Engine</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleTestConnection(config.selectedProvider)}
+                            disabled={connectionTesting}
+                            className="w-full sm:w-auto h-full min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white bg-[#1C1F26] border border-[#2D333B] hover:border-[#8B5CF6]/40 transition-all flex items-center justify-center gap-1.5 text-center leading-tight"
+                        >
+                            <Zap className={`w-3.5 h-3.5 shrink-0 ${connectionTesting ? 'animate-spin text-purple-400' : 'text-purple-400'}`} />
+                            <span>{connectionTesting ? 'Testing...' : 'Test Connection'}</span>
+                        </button>
+                    </div>
+                )}
             </div>
 
             {/* Notification Banner */}
@@ -168,70 +202,85 @@ const SalesAgent = () => {
             )}
 
             {/* Dynamic Dashboard KPI Metrics Bar */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-5 auto-rows-fr gap-2.5 sm:gap-3 items-stretch">
-                <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-w-0">
-                    <span className="text-[10px] text-slate-400 uppercase font-semibold">Agent Status</span>
-                    <div className="flex items-center gap-1.5 my-1">
-                        <span className={`w-2 h-2 rounded-full shrink-0 ${config.agentEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-                        <p className={`text-base font-bold ${config.agentEnabled ? 'text-emerald-400' : 'text-amber-400'}`}>
-                            {config.agentEnabled ? 'Active' : 'Disabled'}
-                        </p>
+            {apiMode ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 auto-rows-fr gap-2.5 sm:gap-3 items-stretch">
+                    <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-w-0">
+                        <span className="text-[10px] text-slate-400 uppercase font-semibold">WhatsApp Auto-Reply</span>
+                        <div className="flex items-center gap-1.5 my-1">
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${config.agentEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+                            <p className={`text-base font-bold ${config.agentEnabled ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                {config.agentEnabled ? 'Active' : 'Paused'}
+                            </p>
+                        </div>
+                        <span className="text-[11px] text-slate-500">{config.agentEnabled ? 'Replying to incoming chats' : 'Turn ON below to auto-reply'}</span>
                     </div>
-                    <span className="text-[11px] text-slate-500">{config.agentEnabled ? 'Replies active' : 'Replies paused'}</span>
-                </div>
 
-                <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-w-0">
-                    <span className="text-[10px] text-purple-400 uppercase font-semibold">Active AI Engine</span>
-                    <p className="text-sm sm:text-base font-bold text-white my-1 truncate">
-                        {activeProvider.name}
-                    </p>
-                    <span className="text-[11px] text-slate-500 font-mono truncate block">{activeProvider.selectedModel}</span>
-                </div>
+                    <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-w-0">
+                        <span className="text-[10px] text-purple-400 uppercase font-semibold">Monthly Budget Cap</span>
+                        <p className="text-base font-bold text-white my-1">
+                            ${Number(config.monthlySpendCapUsd ?? 50).toFixed(0)} / mo
+                        </p>
+                        <span className="text-[11px] text-slate-500">Auto-pauses if limit reached</span>
+                    </div>
 
-                <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-w-0">
-                    <span className="text-[10px] text-emerald-400 uppercase font-semibold">Gateway Status</span>
-                    <p className="text-base font-bold text-emerald-400 my-1 flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Ready
-                    </p>
-                    <span className="text-[11px] text-slate-500">
-                        {apiMode ? 'Platform OpenAI connected' : 'Simulated sandbox active'}
-                    </span>
+                    <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-w-0">
+                        <span className="text-[10px] text-emerald-400 uppercase font-semibold">AI Replies Logged</span>
+                        <p className="text-base font-bold text-white my-1">{stats.repliesGenerated} replies</p>
+                        <span className="text-[11px] text-slate-500">
+                            {(config.knowledgeBase || []).length} knowledge items saved
+                        </span>
+                    </div>
                 </div>
+            ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-5 auto-rows-fr gap-2.5 sm:gap-3 items-stretch">
+                    <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-w-0">
+                        <span className="text-[10px] text-slate-400 uppercase font-semibold">Agent Status</span>
+                        <div className="flex items-center gap-1.5 my-1">
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${config.agentEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+                            <p className={`text-base font-bold ${config.agentEnabled ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                {config.agentEnabled ? 'Active' : 'Disabled'}
+                            </p>
+                        </div>
+                        <span className="text-[11px] text-slate-500">{config.agentEnabled ? 'Replies active' : 'Replies paused'}</span>
+                    </div>
 
-                <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-w-0">
-                    <span className="text-[10px] text-blue-400 uppercase font-semibold">Conversations</span>
-                    <p className="text-base font-bold text-white my-1">{stats.conversationsHandled}</p>
-                    <span className="text-[11px] text-slate-500">
-                        {apiMode ? 'AI interactions logged' : 'Handled in demo session'}
-                    </span>
+                    <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-w-0">
+                        <span className="text-[10px] text-purple-400 uppercase font-semibold">Active AI Engine</span>
+                        <p className="text-sm sm:text-base font-bold text-white my-1 truncate">
+                            {activeProvider.name}
+                        </p>
+                        <span className="text-[11px] text-slate-500 font-mono truncate block">{activeProvider.selectedModel}</span>
+                    </div>
+
+                    <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-w-0">
+                        <span className="text-[10px] text-emerald-400 uppercase font-semibold">Gateway Status</span>
+                        <p className="text-base font-bold text-emerald-400 my-1 flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Ready
+                        </p>
+                        <span className="text-[11px] text-slate-500">Simulated sandbox active</span>
+                    </div>
+
+                    <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] min-w-0">
+                        <span className="text-[10px] text-blue-400 uppercase font-semibold">Conversations</span>
+                        <p className="text-base font-bold text-white my-1">{stats.conversationsHandled}</p>
+                        <span className="text-[11px] text-slate-500">Handled in demo session</span>
+                    </div>
+
+                    <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] col-span-2 sm:col-span-1 min-w-0">
+                        <span className="text-[10px] text-amber-400 uppercase font-semibold">AI Generated Replies</span>
+                        <p className="text-base font-bold text-white my-1">{stats.repliesGenerated}</p>
+                        <span className="text-[11px] text-slate-500">Simulated responses</span>
+                    </div>
                 </div>
+            )}
 
-                <div className="h-full flex flex-col justify-between p-3 sm:p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B] col-span-2 sm:col-span-1 min-w-0">
-                    <span className="text-[10px] text-amber-400 uppercase font-semibold">AI Generated Replies</span>
-                    <p className="text-base font-bold text-white my-1">{stats.repliesGenerated}</p>
-                    <span className="text-[11px] text-slate-500">
-                        {apiMode ? 'Live AI responses' : 'Simulated responses'}
-                    </span>
-                </div>
-
-                {/* Persona Name KPI card commented out per client scope cleanup:
-                <div className="p-3.5 bg-[#16181D] rounded-xl border border-[#2D333B]">
-                    <span className="text-[10px] text-cyan-400 uppercase font-semibold">Persona Name</span>
-                    <p className="text-base font-bold text-white mt-1 truncate">
-                        {config.agentDisplayName?.split(' - ')[0] || 'Aria'}
-                    </p>
-                    <span className="text-[10px] text-slate-500 truncate block">{config.responseTone?.split(' ')[0]}</span>
-                </div>
-                */}
-            </div>
-
-            {/* AI Resilience, Monthly Spend Cap, Disclosures & Knowledge Base (AI-1..AI-5) */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4">
-                <div className="lg:col-span-5 bg-[#16181D] border border-[#2D333B] rounded-2xl p-3.5 sm:p-4 space-y-3 min-w-0">
-                    <h3 className="text-xs font-black uppercase tracking-wider sm:tracking-widest text-white">
-                        {apiMode ? 'AI Spend Cap & Disclosures' : 'Failover, Cap & Disclosures (AI-1 / AI-5)'}
-                    </h3>
-                    {!apiMode && (
+            {/* AI Resilience, Monthly Spend Cap, Disclosures & Knowledge Base (Demo top row) */}
+            {!apiMode && (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4">
+                    <div className="lg:col-span-5 bg-[#16181D] border border-[#2D333B] rounded-2xl p-3.5 sm:p-4 space-y-3 min-w-0">
+                        <h3 className="text-xs font-black uppercase tracking-wider sm:tracking-widest text-white">
+                            Failover, Cap &amp; Disclosures (AI-1 / AI-5)
+                        </h3>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                             <label className="flex items-center gap-2.5 min-h-[42px] p-2.5 rounded-xl bg-[#111318] border border-[#2D333B] text-slate-200 cursor-pointer">
                                 <input
@@ -252,76 +301,76 @@ const SalesAgent = () => {
                                 <span className="leading-snug">Simulate Primary Outage</span>
                             </label>
                         </div>
-                    )}
-                    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 text-xs bg-[#111318] border border-[#2D333B] rounded-xl p-2.5">
-                        <span className="text-slate-400 font-semibold">Monthly AI Spend Cap ($USD):</span>
-                        <input
-                            type="number"
-                            min="10"
-                            value={config.monthlySpendCapUsd ?? 250}
-                            onChange={(e) => updateConfig({ monthlySpendCapUsd: Number(e.target.value) })}
-                            className="w-24 shrink-0 min-h-[36px] bg-[#1C1F26] border border-[#2D333B] rounded-lg px-2.5 py-1.5 text-xs font-bold text-white text-right"
-                        />
+                        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 text-xs bg-[#111318] border border-[#2D333B] rounded-xl p-2.5">
+                            <span className="text-slate-400 font-semibold">Monthly AI Spend Cap ($USD):</span>
+                            <input
+                                type="number"
+                                min="10"
+                                value={config.monthlySpendCapUsd ?? 250}
+                                onChange={(e) => updateConfig({ monthlySpendCapUsd: Number(e.target.value) })}
+                                className="w-24 shrink-0 min-h-[36px] bg-[#1C1F26] border border-[#2D333B] rounded-lg px-2.5 py-1.5 text-xs font-bold text-white text-right"
+                            />
+                        </div>
+                        <div className="text-xs leading-relaxed break-words bg-amber-500/10 border border-amber-500/25 rounded-xl p-3 text-amber-200">
+                            {config.disclosureBannerText || 'AI Disclosure: Automated assistant active. Complex medical/legal inquiries escalate to human specialists.'}
+                        </div>
                     </div>
-                    <div className="text-xs leading-relaxed break-words bg-amber-500/10 border border-amber-500/25 rounded-xl p-3 text-amber-200">
-                        {config.disclosureBannerText || 'AI Disclosure: Automated assistant active. Complex medical/legal inquiries escalate to human specialists.'}
-                    </div>
-                </div>
 
-                <div className="lg:col-span-7 bg-[#16181D] border border-[#2D333B] rounded-2xl p-3.5 sm:p-4 space-y-3 min-w-0">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-xs font-black uppercase tracking-wider sm:tracking-widest text-white">Knowledge Base (FAQs / PDFs / URLs — AI-2)</h3>
-                        <span className="text-xs text-slate-400 shrink-0">{(config.knowledgeBase || []).length} sources</span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 sm:gap-2">
-                        <select
-                            aria-label="Knowledge source type"
-                            value={kbType}
-                            onChange={(e) => setKbType(e.target.value)}
-                            className="sm:col-span-2 min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-2.5 py-2 text-xs text-white"
-                        >
-                            <option value="FAQ">FAQ</option>
-                            <option value="PDF">PDF</option>
-                            <option value="URL">URL</option>
-                        </select>
-                        <input
-                            type="text"
-                            value={kbTitle}
-                            onChange={(e) => setKbTitle(e.target.value)}
-                            placeholder="Title or URL / filename..."
-                            className="sm:col-span-4 min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-2 text-xs text-white min-w-0"
-                        />
-                        <input
-                            type="text"
-                            value={kbContent}
-                            onChange={(e) => setKbContent(e.target.value)}
-                            placeholder="Answer / summary text..."
-                            className="sm:col-span-4 min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-2 text-xs text-white min-w-0"
-                        />
-                        <button
-                            type="button"
-                            onClick={() => {
-                                if (!kbTitle.trim() || !kbContent.trim()) return;
-                                addKnowledgeItem({ type: kbType, title: kbTitle, content: kbContent });
-                                setKbTitle('');
-                                setKbContent('');
-                            }}
-                            className="sm:col-span-2 min-h-[40px] bg-[#8B5CF6] hover:bg-[#7C3AED] text-white rounded-xl px-3 py-2 text-xs font-bold"
-                        >
-                            Add KB
-                        </button>
-                    </div>
-                    <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto">
-                        {(config.knowledgeBase || []).map((item) => (
-                            <div key={item.id} className="inline-flex items-center gap-2 max-w-full min-w-0 bg-[#111318] border border-[#2D333B] rounded-xl px-2.5 py-1.5 text-xs text-slate-200">
-                                <span className="font-black text-[#8B5CF6] shrink-0">{item.type}</span>
-                                <span className="truncate min-w-0">{item.title}</span>
-                                <button type="button" onClick={() => removeKnowledgeItem(item.id)} aria-label={`Remove ${item.title}`} className="text-slate-400 hover:text-rose-400 shrink-0 w-5 h-5 flex items-center justify-center rounded">×</button>
-                            </div>
-                        ))}
+                    <div className="lg:col-span-7 bg-[#16181D] border border-[#2D333B] rounded-2xl p-3.5 sm:p-4 space-y-3 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h3 className="text-xs font-black uppercase tracking-wider sm:tracking-widest text-white">Knowledge Base (FAQs / PDFs / URLs — AI-2)</h3>
+                            <span className="text-xs text-slate-400 shrink-0">{(config.knowledgeBase || []).length} sources</span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 sm:gap-2">
+                            <select
+                                aria-label="Knowledge source type"
+                                value={kbType}
+                                onChange={(e) => setKbType(e.target.value)}
+                                className="sm:col-span-2 min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-2.5 py-2 text-xs text-white"
+                            >
+                                <option value="FAQ">FAQ</option>
+                                <option value="PDF">PDF</option>
+                                <option value="URL">URL</option>
+                            </select>
+                            <input
+                                type="text"
+                                value={kbTitle}
+                                onChange={(e) => setKbTitle(e.target.value)}
+                                placeholder="Title or URL / filename..."
+                                className="sm:col-span-4 min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-2 text-xs text-white min-w-0"
+                            />
+                            <input
+                                type="text"
+                                value={kbContent}
+                                onChange={(e) => setKbContent(e.target.value)}
+                                placeholder="Answer / summary text..."
+                                className="sm:col-span-4 min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-2 text-xs text-white min-w-0"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (!kbTitle.trim() || !kbContent.trim()) return;
+                                    addKnowledgeItem({ type: kbType, title: kbTitle, content: kbContent });
+                                    setKbTitle('');
+                                    setKbContent('');
+                                }}
+                                className="sm:col-span-2 min-h-[40px] bg-[#8B5CF6] hover:bg-[#7C3AED] text-white rounded-xl px-3 py-2 text-xs font-bold"
+                            >
+                                Add KB
+                            </button>
+                        </div>
+                        <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto">
+                            {(config.knowledgeBase || []).map((item) => (
+                                <div key={item.id} className="inline-flex items-center gap-2 max-w-full min-w-0 bg-[#111318] border border-[#2D333B] rounded-xl px-2.5 py-1.5 text-xs text-slate-200">
+                                    <span className="font-black text-[#8B5CF6] shrink-0">{item.type}</span>
+                                    <span className="truncate min-w-0">{item.title}</span>
+                                    <button type="button" onClick={() => removeKnowledgeItem(item.id)} aria-label={`Remove ${item.title}`} className="text-slate-400 hover:text-rose-400 shrink-0 w-5 h-5 flex items-center justify-center rounded">×</button>
+                                </div>
+                            ))}
+                        </div>
                     </div>
                 </div>
-            </div>
+            )}
 
             {/* Main Dual-Panel Content */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
@@ -329,49 +378,141 @@ const SalesAgent = () => {
                 {/* Left Panel: Configuration & Provider Selection (6 Cols) */}
                 <div className="lg:col-span-6 space-y-4 min-w-0">
                     
-                    {/* Master Agent Toggle */}
-                    <div className="grid grid-cols-1 gap-4">
-                        <div className="bg-[#1C1F26] border border-[#2D333B] rounded-2xl p-4 sm:p-5">
-                            <div className="flex justify-between items-center gap-3">
-                                <div className="min-w-0">
-                                    <h3 className="font-bold text-sm text-white">AI Sales Agent</h3>
-                                    <p className="text-xs text-slate-400 leading-relaxed mt-0.5 break-words">
-                                        Enable AI agent to interact with leads and answer inquiries automatically.
-                                    </p>
-                                </div>
-                                <button 
-                                    type="button"
-                                    aria-label="Toggle AI Sales Agent"
-                                    onClick={() => toggleAgent(!config.agentEnabled)}
-                                    className={`w-11 h-6 rounded-full transition-colors relative shrink-0 ${config.agentEnabled ? 'bg-[#8B5CF6]' : 'bg-[#2D333B]'}`}
-                                >
-                                    <div className={`absolute top-[2px] h-5 w-5 bg-white rounded-full transition-all shadow-sm ${config.agentEnabled ? 'left-[22px]' : 'left-[2px]'}`} />
-                                </button>
+                    {/* Master Agent Toggle (+ Spend Cap in API mode) */}
+                    <div className="bg-[#1C1F26] border border-[#2D333B] rounded-2xl p-4 sm:p-5 space-y-3">
+                        <div className="flex justify-between items-center gap-3">
+                            <div className="min-w-0">
+                                <h3 className="font-bold text-sm text-white">WhatsApp AI Auto-Reply</h3>
+                                <p className="text-xs text-slate-400 leading-relaxed mt-0.5 break-words">
+                                    Enable AI agent to reply to incoming WhatsApp leads using your knowledge base.
+                                </p>
                             </div>
+                            <button 
+                                type="button"
+                                aria-label="Toggle AI Sales Agent"
+                                onClick={() => toggleAgent(!config.agentEnabled)}
+                                className={`w-11 h-6 rounded-full transition-colors relative shrink-0 ${config.agentEnabled ? 'bg-[#8B5CF6]' : 'bg-[#2D333B]'}`}
+                            >
+                                <div className={`absolute top-[2px] h-5 w-5 bg-white rounded-full transition-all shadow-sm ${config.agentEnabled ? 'left-[22px]' : 'left-[2px]'}`} />
+                            </button>
                         </div>
 
-                        {/* Redundant toggle with identical simulator blocking behavior commented out:
-                        <div className="bg-[#1C1F26] border border-[#2D333B] rounded-2xl p-5">
-                            <div className="flex justify-between items-start gap-3">
-                                <div>
-                                    <h3 className="font-bold text-[14px] text-white">Message Automation</h3>
-                                    <p className="text-[12px] text-slate-400 leading-relaxed mt-0.5">
-                                        Automatically dispatch simulated replies on customer inquiries.
-                                    </p>
+                        {apiMode && (
+                            <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs bg-[#111318] border border-[#2D333B] rounded-xl p-2.5">
+                                <span className="text-slate-300 font-semibold">Monthly AI Spend Cap ($USD):</span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <input
+                                        type="number"
+                                        min="1"
+                                        value={capDraft}
+                                        onChange={(e) => setCapDraft(e.target.value)}
+                                        className="w-24 min-h-[34px] bg-[#1C1F26] border border-[#2D333B] rounded-lg px-2.5 py-1 text-xs font-bold text-white text-right"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={handleSaveCap}
+                                        disabled={savingCap}
+                                        className="min-h-[34px] px-3 py-1 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-white text-xs font-bold transition-colors disabled:opacity-60"
+                                    >
+                                        {savingCap ? 'Saving...' : 'Save'}
+                                    </button>
                                 </div>
-                                <button 
-                                    type="button"
-                                    onClick={() => toggleAutomation(!config.automationEnabled)}
-                                    className={`w-11 h-6 rounded-full transition-colors relative shrink-0 ${config.automationEnabled ? 'bg-[#8B5CF6]' : 'bg-[#2D333B]'}`}
-                                >
-                                    <div className={`absolute top-[2px] h-5 w-5 bg-white rounded-full transition-all shadow-sm ${config.automationEnabled ? 'left-[22px]' : 'left-[2px]'}`} />
-                                </button>
                             </div>
-                        </div>
-                        */}
+                        )}
                     </div>
 
+                    {/* Simple AI Instructions inside Left Panel in API mode */}
+                    {apiMode && (
+                        <div className="bg-[#1C1F26] border border-[#2D333B] rounded-2xl p-4 sm:p-5 space-y-2.5 min-w-0">
+                            <div className="flex items-center justify-between gap-2">
+                                <div>
+                                    <h3 className="font-bold text-sm text-white">AI Instructions &amp; Reply Tone</h3>
+                                    <p className="text-[11px] text-slate-400">Tell AI how to talk on WhatsApp (language, tone, handover rule).</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={handleSaveInstructions}
+                                    disabled={savingInstructions}
+                                    className="min-h-[34px] px-3 py-1 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-white text-xs font-bold transition-colors shrink-0 disabled:opacity-60"
+                                >
+                                    {savingInstructions ? 'Saving...' : 'Save'}
+                                </button>
+                            </div>
+                            <textarea
+                                rows={3}
+                                value={instructionsDraft}
+                                onChange={(e) => setInstructionsDraft(e.target.value)}
+                                placeholder="Example: Reply politely in Hinglish/English within 2-3 short lines using our Knowledge Base. Never invent prices; if customer asks for human support, politely confirm an agent will reply."
+                                className="w-full bg-[#111318] border border-[#2D333B] rounded-xl p-3 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#8B5CF6] resize-y"
+                            />
+                        </div>
+                    )}
+
+                    {/* Business Knowledge Base inside Left Panel in API mode */}
+                    {apiMode && (
+                        <div className="bg-[#1C1F26] border border-[#2D333B] rounded-2xl p-4 sm:p-5 space-y-3 min-w-0">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h3 className="font-bold text-sm text-white">Business Knowledge Base</h3>
+                                    <p className="text-[11px] text-slate-400">Add your FAQs, products, policies, or business details for AI replies.</p>
+                                </div>
+                                <span className="text-xs text-slate-400 shrink-0">{(config.knowledgeBase || []).length} items</span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                                <select
+                                    aria-label="Knowledge source type"
+                                    value={kbType}
+                                    onChange={(e) => setKbType(e.target.value)}
+                                    className="sm:col-span-3 min-h-[38px] bg-[#111318] border border-[#2D333B] rounded-xl px-2.5 py-1.5 text-xs text-white"
+                                >
+                                    <option value="faq">FAQ</option>
+                                    <option value="product">Product</option>
+                                    <option value="policy">Policy</option>
+                                    <option value="document">Document</option>
+                                </select>
+                                <input
+                                    type="text"
+                                    value={kbTitle}
+                                    onChange={(e) => setKbTitle(e.target.value)}
+                                    placeholder="Title / Question..."
+                                    className="sm:col-span-9 min-h-[38px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-1.5 text-xs text-white min-w-0"
+                                />
+                                <input
+                                    type="text"
+                                    value={kbContent}
+                                    onChange={(e) => setKbContent(e.target.value)}
+                                    placeholder="Answer / summary text..."
+                                    className="sm:col-span-9 min-h-[38px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-1.5 text-xs text-white min-w-0"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        if (!kbTitle.trim() || !kbContent.trim()) return;
+                                        addKnowledgeItem({ type: kbType, title: kbTitle, content: kbContent });
+                                        setKbTitle('');
+                                        setKbContent('');
+                                    }}
+                                    className="sm:col-span-3 min-h-[38px] bg-[#8B5CF6] hover:bg-[#7C3AED] text-white rounded-xl px-3 py-1.5 text-xs font-bold"
+                                >
+                                    Add KB
+                                </button>
+                            </div>
+                            {(config.knowledgeBase || []).length > 0 && (
+                                <div className="flex flex-wrap gap-2 max-h-28 overflow-y-auto pt-1">
+                                    {(config.knowledgeBase || []).map((item) => (
+                                        <div key={item.id} className="inline-flex items-center gap-2 max-w-full min-w-0 bg-[#111318] border border-[#2D333B] rounded-xl px-2.5 py-1.5 text-xs text-slate-200">
+                                            <span className="font-black text-[#8B5CF6] shrink-0">{item.type}</span>
+                                            <span className="truncate min-w-0">{item.title}</span>
+                                            <button type="button" onClick={() => removeKnowledgeItem(item.id)} aria-label={`Remove ${item.title}`} className="text-slate-400 hover:text-rose-400 shrink-0 w-5 h-5 flex items-center justify-center rounded">×</button>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     {/* AI Provider Selection Cards */}
+                    {!apiMode && (
                     <div className="bg-[#1C1F26] border border-[#2D333B] rounded-2xl p-4 sm:p-5 space-y-3 min-w-0">
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                             <h3 className="font-bold text-sm text-white flex items-center gap-2">
@@ -477,8 +618,10 @@ const SalesAgent = () => {
 
                         </div>
                     </div>
+                    )}
 
-                    {/* Guardrails & Business Tools Panel */}
+                    {/* Guardrails & Business Tools Panel (Demo mode only) */}
+                    {!apiMode && (
                     <div className="bg-[#1C1F26] border border-[#2D333B] rounded-2xl p-3.5 sm:p-5 space-y-2.5 sm:space-y-4 shadow-sm">
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2D333B]/60 pb-3">
                             <div>
@@ -572,6 +715,8 @@ const SalesAgent = () => {
                             </div>
                         </div>
                     </div>
+                    )}
+                    {!apiMode && (
                     <div className="space-y-2 sm:space-y-3">
                         <div className="flex items-center justify-between gap-x-3 gap-y-1 px-0.5 sm:px-1">
                             <span className="text-[11px] sm:text-xs font-bold text-slate-400 uppercase tracking-wider">
@@ -682,11 +827,12 @@ const SalesAgent = () => {
                             <ChevronRight size={17} className="text-slate-500 group-hover:text-slate-300 shrink-0" />
                         </button>
                     </div>
+                    )}
 
                 </div>
 
-                {/* Right Panel: Preview Agent Simulator (6 Cols) */}
-                <div className="lg:col-span-6 bg-[#1C1F26] border border-[#2D333B] rounded-2xl flex flex-col h-[480px] sm:h-[600px] lg:h-[700px] overflow-hidden shadow-xl min-w-0">
+                {/* Right Panel: Live Test Chat (6 Cols) */}
+                <div className={`lg:col-span-6 bg-[#1C1F26] border border-[#2D333B] rounded-2xl flex flex-col h-[480px] sm:h-[600px] ${apiMode ? 'lg:h-[640px]' : 'lg:h-[700px]'} overflow-hidden shadow-xl min-w-0`}>
                     
                     {/* Simulator Header */}
                     <div className="p-3 sm:p-4 border-b border-[#2D333B] flex justify-between items-center gap-2.5 bg-[#1C1F26] shrink-0">
@@ -696,14 +842,14 @@ const SalesAgent = () => {
                             </div>
                             <div className="min-w-0 flex-1">
                                 <h3 className="font-bold text-[13.5px] sm:text-sm text-white flex items-center gap-1.5 sm:gap-2 min-w-0">
-                                    <span className="truncate">{config.agentDisplayName || 'AI Sales Agent'}</span>
+                                    <span className="truncate">{apiMode ? 'Test AI Reply' : (config.agentDisplayName || 'AI Sales Agent')}</span>
                                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" title="Online" />
                                 </h3>
                                 <span className="sm:hidden text-[11px] text-slate-400 block truncate mt-0.5">
-                                    {activeProvider.name} · {apiMode ? 'Live Test' : 'Simulated Preview'}
+                                    {apiMode ? 'Live OpenAI • Knowledge Base' : `${activeProvider.name} · Simulated Preview`}
                                 </span>
                                 <span className="hidden sm:block text-[11px] text-slate-400 font-mono truncate">
-                                    {activeProvider.name} • {activeProvider.selectedModel}
+                                    {apiMode ? 'Live OpenAI • Tests your Instructions & Knowledge Base' : `${activeProvider.name} • ${activeProvider.selectedModel}`}
                                 </span>
                             </div>
                         </div>
@@ -725,7 +871,7 @@ const SalesAgent = () => {
                                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                                 <span className="break-words">
                                     {apiMode
-                                        ? 'AI Agent is currently disabled. Enable agent to resume automated WhatsApp AI replies.'
+                                        ? 'WhatsApp auto-reply is paused for customers — you can still test replies below.'
                                         : 'AI Agent is currently disabled. Enable agent to resume automated simulated responses.'}
                                 </span>
                             </span>
@@ -741,6 +887,13 @@ const SalesAgent = () => {
 
                     {/* Chat Messages Stream */}
                     <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-2.5 sm:space-y-3 bg-[#111318]">
+                        {apiMode && chatMessages.length === 0 && !isTyping && (
+                            <div className="h-full flex items-center justify-center text-center px-4">
+                                <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
+                                    Ask any customer question below to test how OpenAI replies using your saved Knowledge Base &amp; Instructions.
+                                </p>
+                            </div>
+                        )}
                         {chatMessages.map(msg => {
                             const isUser = msg.sender === 'user';
                             const isSystem = msg.sender === 'system';
@@ -787,7 +940,7 @@ const SalesAgent = () => {
                         {isTyping && (
                             <div className="flex flex-col items-start">
                                 <span className="text-[10px] text-slate-500 mb-1 px-1">
-                                    {config.agentDisplayName?.split(' - ')[0] || 'Aria'} is thinking...
+                                    {apiMode ? 'Generating live OpenAI reply...' : `${config.agentDisplayName?.split(' - ')[0] || 'Aria'} is thinking...`}
                                 </span>
                                 <div className="p-3 rounded-2xl rounded-tl-none bg-[#1C1F26] border border-[#2D333B] flex items-center gap-1.5">
                                     <span className="w-2 h-2 rounded-full bg-[#8B5CF6] animate-bounce" style={{ animationDelay: '0ms' }} />
@@ -802,13 +955,21 @@ const SalesAgent = () => {
 
                     {/* Quick Preset Prompts Bar */}
                     <div className="px-3 py-2 sm:p-3 bg-[#16181D] border-t border-[#2D333B] flex gap-1.5 sm:gap-2 overflow-x-auto touch-pan-x shrink-0" style={{ WebkitOverflowScrolling: 'touch' }}>
-                        {[
-                            { label: 'Pricing Plans 💳', text: 'What are your software pricing plans?' },
-                            { label: 'Services 🚀', text: 'What services and WhatsApp features do you provide?' },
-                            { label: 'Book Demo 📅', text: 'Can I book a live product demonstration?' },
-                            { label: 'Hours & SLA ⏰', text: 'What are your business operating hours and support SLA?' },
-                            { label: 'Bulk Campaigns 📢', text: 'Tell me more about CRM bulk campaigns and templates.' }
-                        ].map((prompt, idx) => (
+                        {(apiMode
+                            ? [
+                                { label: 'Pricing?', text: 'What are your pricing plans?' },
+                                { label: 'Services?', text: 'What services do you offer?' },
+                                { label: 'Working Hours?', text: 'What are your working hours?' },
+                                { label: 'Talk to Agent', text: 'Can I speak with a human agent?' },
+                              ]
+                            : [
+                                { label: 'Pricing Plans 💳', text: 'What are your software pricing plans?' },
+                                { label: 'Services 🚀', text: 'What services and WhatsApp features do you provide?' },
+                                { label: 'Book Demo 📅', text: 'Can I book a live product demonstration?' },
+                                { label: 'Hours & SLA ⏰', text: 'What are your business operating hours and support SLA?' },
+                                { label: 'Bulk Campaigns 📢', text: 'Tell me more about CRM bulk campaigns and templates.' },
+                              ]
+                        ).map((prompt, idx) => (
                             <button
                                 key={idx}
                                 type="button"
@@ -823,20 +984,22 @@ const SalesAgent = () => {
                     {/* Chat Input Bar */}
                     <form onSubmit={handleSendMessage} className="p-2.5 sm:p-4 border-t border-[#2D333B] bg-[#1C1F26] shrink-0">
                         <div className="flex items-center gap-2 min-h-[44px] bg-[#111318] border border-[#2D333B] rounded-2xl p-1.5 pl-2.5 focus-within:border-[#8B5CF6] transition-colors">
-                            <button 
-                                type="button"
-                                onClick={handleAttachImageNotice}
-                                title="Attach Image (Sandbox)"
-                                className="text-slate-500 hover:text-slate-300 transition-colors shrink-0 w-9 h-9 flex items-center justify-center rounded-xl"
-                            >
-                                <Paperclip size={16} />
-                            </button>
+                            {!apiMode && (
+                                <button 
+                                    type="button"
+                                    onClick={handleAttachImageNotice}
+                                    title="Attach Image (Sandbox)"
+                                    className="text-slate-500 hover:text-slate-300 transition-colors shrink-0 w-9 h-9 flex items-center justify-center rounded-xl"
+                                >
+                                    <Paperclip size={16} />
+                                </button>
+                            )}
                             <input
                                 type="text"
                                 value={userInput}
                                 onChange={(e) => setUserInput(e.target.value)}
                                 onKeyDown={handleKeyDown}
-                                placeholder={config.agentEnabled ? "Type an inquiry or prompt the sales agent..." : "Agent disabled. Type message to test..."}
+                                placeholder={apiMode ? 'Type a customer question to test live AI reply...' : (config.agentEnabled ? 'Type an inquiry or prompt the sales agent...' : 'Agent disabled. Type message to test...')}
                                 className="flex-1 bg-transparent border-none text-xs text-white placeholder:text-slate-500 focus:outline-none min-w-0"
                             />
                             <button 
@@ -892,11 +1055,22 @@ const SalesAgent = () => {
                             className="w-full sm:w-auto min-h-[40px] sm:min-h-[38px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-1.5 text-[13px] sm:text-xs text-slate-300 focus:outline-none focus:border-[#8B5CF6]"
                         >
                             <option value="all">All Activities</option>
-                            <option value="Simulated Reply">Simulated Replies</option>
-                            <option value="Provider Switch">Provider Switches</option>
-                            <option value="Config Update">Config Updates</option>
-                            <option value="Connection Test">Connection Tests</option>
-                            <option value="Agent Toggled">Agent Toggles</option>
+                            {apiMode ? (
+                                <>
+                                    <option value="AutoReply">AI Auto-Replies</option>
+                                    <option value="PromptTest">Connection &amp; Prompt Tests</option>
+                                    <option value="Config Update">Config Updates</option>
+                                    <option value="Agent Toggled">Agent Toggles</option>
+                                </>
+                            ) : (
+                                <>
+                                    <option value="Simulated Reply">Simulated Replies</option>
+                                    <option value="Provider Switch">Provider Switches</option>
+                                    <option value="Config Update">Config Updates</option>
+                                    <option value="Connection Test">Connection Tests</option>
+                                    <option value="Agent Toggled">Agent Toggles</option>
+                                </>
+                            )}
                         </select>
                     </div>
                 </div>

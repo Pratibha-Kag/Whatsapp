@@ -200,7 +200,7 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
                     ...(cfg.settings && typeof cfg.settings === 'object' ? cfg.settings : {}),
                     knowledgeBase: kb,
                 },
-                ...(liveLogs ? { activityLogs: liveLogs } : {}),
+                ...(liveLogs ? { activityHistory: liveLogs } : {}),
                 loadingSalesAgent: false,
                 salesAgentError: null,
             }));
@@ -473,7 +473,7 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
         return result;
     },
 
-    sendUserMessage: (userText) => {
+    sendUserMessage: async (userText) => {
         const clean = (userText || '').trim();
         if (!clean) return;
 
@@ -483,7 +483,7 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
         const userMsg = {
             id: `msg-${Date.now()}`,
             sender: 'user',
-            senderName: 'You (Visitor / Lead)',
+            senderName: 'You',
             text: clean,
             timestamp: new Date().toISOString()
         };
@@ -492,7 +492,44 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
         persistChat(updatedChat);
         set({ chatMessages: updatedChat });
 
-        // If agent is disabled, handle accordingly
+        if (isApiAuthEnabled()) {
+            set({ isTyping: true });
+            try {
+                const res = await apiRequest('/ai-agent/test', {
+                    method: 'POST',
+                    body: { message: clean },
+                });
+                const d = res?.data || {};
+                const aiMsg = {
+                    id: `msg-ai-${Date.now()}`,
+                    sender: 'ai',
+                    senderName: 'WhatsApp AI Assistant',
+                    provider: `${d.provider || 'openai'} · ${d.model || 'OpenAI'}`,
+                    text: d.reply || 'No reply generated.',
+                    timestamp: new Date().toISOString(),
+                };
+                set((state) => ({
+                    chatMessages: [...state.chatMessages, aiMsg],
+                    isTyping: false,
+                }));
+                get().fetchAiAgent().catch(() => {});
+            } catch (err) {
+                const errMsg = {
+                    id: `msg-err-${Date.now()}`,
+                    sender: 'system',
+                    senderName: 'System Notice',
+                    text: err?.message || 'Unable to generate OpenAI reply. Check server OPENAI_API_KEY or monthly budget cap.',
+                    timestamp: new Date().toISOString(),
+                };
+                set((state) => ({
+                    chatMessages: [...state.chatMessages, errMsg],
+                    isTyping: false,
+                }));
+            }
+            return;
+        }
+
+        // If agent is disabled, handle accordingly (demo mode)
         if (!config.agentEnabled || !config.automationEnabled) {
             setTimeout(() => {
                 const noticeMsg = {
@@ -594,6 +631,11 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
         if (pendingResponseTimeout) {
             clearTimeout(pendingResponseTimeout);
             pendingResponseTimeout = null;
+        }
+
+        if (isApiAuthEnabled()) {
+            set({ chatMessages: [], isTyping: false });
+            return;
         }
 
         const config = get().config;

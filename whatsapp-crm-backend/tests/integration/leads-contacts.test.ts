@@ -109,14 +109,23 @@ function createMockPrisma() {
       if (where.id && l.id !== where.id) return false;
       if (where.customerId && l.customerId !== where.customerId) return false;
       if (where.phone && l.phone !== where.phone) return false;
+      if (where.phoneNormalized && (l.phoneNormalized ?? l.phone) !== where.phoneNormalized) {
+        return false;
+      }
       if (Array.isArray(where.AND)) {
-        const orRule = (where.AND[0] as { OR: Array<{ assignedTo: string | null }> }).OR;
-        const allowed = orRule.some((r) => l.assignedTo === r.assignedTo);
+        const orRule = (where.AND[0] as { OR: Array<{ assignedTo?: string | null; customerId?: string | null }> }).OR;
+        const allowed = orRule.some(
+          (r) =>
+            l.assignedTo === r.assignedTo &&
+            (r.customerId === undefined || l.customerId === r.customerId)
+        );
         if (!allowed) return false;
       }
       if (Array.isArray(where.OR)) {
-        const allowed = (where.OR as Array<{ assignedTo?: string | null }>).some(
-          (r) => l.assignedTo === r.assignedTo
+        const allowed = (where.OR as Array<{ assignedTo?: string | null; customerId?: string | null }>).some(
+          (r) =>
+            l.assignedTo === r.assignedTo &&
+            (r.customerId === undefined || l.customerId === r.customerId)
         );
         if (!allowed) return false;
       }
@@ -125,8 +134,8 @@ function createMockPrisma() {
 
   const mockPrisma = {
     user: {
-      findFirst: async ({ where }: { where: { id: string; customerId: string; deletedAt: null } }) =>
-        users.find((u) => u.id === where.id && u.customerId === where.customerId) ?? null,
+      findFirst: async ({ where }: { where: { id: string; customerId?: string; deletedAt: null } }) =>
+        users.find((u) => u.id === where.id && (!where.customerId || u.customerId === where.customerId)) ?? null,
     },
     lead: {
       findMany: async ({ where }: { where: Record<string, unknown> }) => filterLeads(where),
@@ -245,12 +254,12 @@ describe('Leads & Contacts Modules Integration', () => {
     );
   });
 
-  it('scopes leads by tenant and role (AGENT sees only assigned/unassigned)', async () => {
+  it('shares leads pool across admins while scoping AGENTs to assigned + own-tenant unassigned', async () => {
     const adminList = await request(app)
       .get('/api/v1/leads')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(adminList.status).toBe(200);
-    expect(adminList.body.data).toHaveLength(2);
+    expect(adminList.body.data).toHaveLength(3);
 
     const agentList = await request(app)
       .get('/api/v1/leads')
@@ -259,12 +268,19 @@ describe('Leads & Contacts Modules Integration', () => {
     expect(agentList.body.data).toHaveLength(1);
     expect(agentList.body.data[0].id).toBe(UUID_LEAD_1);
 
-    // Cross-tenant lead update blocked
-    const crossUpdate = await request(app)
+    // Agent cannot update unassigned lead belonging to another tenant
+    const agentCrossUpdate = await request(app)
+      .patch(`/api/v1/leads/${UUID_LEAD_TENANT2}`)
+      .set('Authorization', `Bearer ${agentToken}`)
+      .send({ stage: 'Qualified' });
+    expect(agentCrossUpdate.status).toBe(404);
+
+    // Customer Admin CAN update shared lead across tenants
+    const adminSharedUpdate = await request(app)
       .patch(`/api/v1/leads/${UUID_LEAD_TENANT2}`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ stage: 'Qualified' });
-    expect(crossUpdate.status).toBe(404);
+    expect(adminSharedUpdate.status).toBe(200);
   });
 
   it('supports lead create, assign, note, merge, and blocks AGENT export', async () => {

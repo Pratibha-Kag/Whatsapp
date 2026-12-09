@@ -1,5 +1,8 @@
 import type { PrismaClient } from '@prisma/client';
-import { NotFoundError } from '../../common/errors/AppError';
+import {
+  ConflictError,
+  NotFoundError,
+} from '../../common/errors/AppError';
 import { encryptSecret } from '../../common/utils/crypto';
 import { getPrismaClient } from '../../config/database';
 import { getEnv, type AppEnv } from '../../config/env';
@@ -52,6 +55,20 @@ export class ChannelsService {
     const now = new Date();
 
     return prisma.$transaction(async (tx) => {
+      const activeOwner = await tx.channelAccount.findFirst({
+        where: {
+          phoneNumberId: dto.phoneNumberId,
+          channelType: 'WhatsApp',
+          status: 'connected',
+        },
+        select: { id: true, customerId: true },
+      });
+      if (activeOwner && activeOwner.customerId !== customerId) {
+        throw new ConflictError(
+          'This WhatsApp Phone Number ID is already connected to another workspace'
+        );
+      }
+
       const existing = await tx.channelAccount.findFirst({
         where: { customerId, channelType: 'WhatsApp' },
         select: { id: true },

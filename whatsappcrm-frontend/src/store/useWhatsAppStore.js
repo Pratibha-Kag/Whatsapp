@@ -23,10 +23,11 @@ const emptyDisconnectedAccount = {
 const normalizeApiChannel = (ch) => {
     if (!ch) return emptyDisconnectedAccount;
     const isConnected = ch.status === 'CONNECTED' || ch.status === 'connected';
+    const rawChannel = ch.channelType || ch.channel || 'WhatsApp';
     return {
         id: ch.id,
         customerId: ch.customerId,
-        channel: ch.channel || 'WhatsApp',
+        channel: rawChannel,
         connected: isConnected,
         status: isConnected ? 'connected' : 'disconnected',
         verified: isConnected,
@@ -36,7 +37,7 @@ const normalizeApiChannel = (ch) => {
         phoneNumberId: ch.phoneNumberId || '',
         qualityRating: ch.qualityRating || (isConnected ? 'High (Green)' : 'Unverified'),
         messagingLimit: ch.messagingLimit || '10K/day',
-        channelType: ch.channel === 'Telegram' ? 'Telegram Bot API' : 'WhatsApp Cloud API',
+        channelType: rawChannel === 'Telegram' ? 'Telegram Bot API' : 'WhatsApp Cloud API',
         lastSynced: ch.connectedAt ? new Date(ch.connectedAt).toLocaleString() : (ch.updatedAt ? new Date(ch.updatedAt).toLocaleString() : 'Just now'),
     };
 };
@@ -198,7 +199,7 @@ const useWhatsAppStore = create((set, get) => ({
                 if (ch.customerId) {
                     nextAccountsByCustomer[ch.customerId] = normalized;
                 }
-                if (ch.channel === 'WhatsApp') {
+                if ((ch.channelType || ch.channel) === 'WhatsApp') {
                     primaryAccount = normalized;
                 }
             });

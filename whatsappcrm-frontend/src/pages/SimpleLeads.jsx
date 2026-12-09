@@ -21,6 +21,8 @@ import {
     ChevronDown,
     MessageSquare,
     UserCheck,
+    Upload,
+    Trash2,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { FaWhatsapp, FaFacebook, FaGoogle } from 'react-icons/fa';
@@ -30,6 +32,7 @@ import useWhatsAppStore from '../store/useWhatsAppStore';
 import { exportRowsToCsv, resolveScopedCustomerId } from '../lib/crmUtils';
 import { toast } from '../components/ui/Toast';
 import DuplicateReviewModal from '../components/crm/DuplicateReviewModal';
+import LeadImportModal from '../components/crm/LeadImportModal';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -221,13 +224,14 @@ const AdvancedLeadModal = ({
         customerId: lead?.customerId || defaultCustomerId,
     });
     const [errors, setErrors] = useState({});
+    const [isSaving, setIsSaving] = useState(false);
 
     const handleChange = (e) => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
         setErrors((prev) => ({ ...prev, [e.target.name]: undefined }));
     };
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
         const errs = {};
         if (!formData.name.trim()) errs.name = 'Full name is required.';
@@ -237,7 +241,12 @@ const AdvancedLeadModal = ({
         }
         setErrors(errs);
         if (Object.keys(errs).length > 0) return;
-        onSave(formData);
+        setIsSaving(true);
+        try {
+            await onSave(formData);
+        } finally {
+            setIsSaving(false);
+        }
     };
 
     return createPortal(
@@ -437,9 +446,10 @@ const AdvancedLeadModal = ({
                         <button
                             form="lead-form"
                             type="submit"
-                            className="px-6 sm:px-8 py-2.5 min-h-[40px] bg-[#8B5CF6] hover:bg-[#7C3AED] text-white rounded-xl text-xs font-black uppercase tracking-widest shadow-lg transition-colors"
+                            disabled={isSaving}
+                            className="px-6 sm:px-8 py-2.5 min-h-[40px] bg-[#8B5CF6] hover:bg-[#7C3AED] disabled:opacity-60 text-white rounded-xl text-xs font-black uppercase tracking-widest shadow-lg transition-colors"
                         >
-                            Save Profile
+                            {isSaving ? 'Saving...' : 'Save Profile'}
                         </button>
                     </div>
                 </motion.div>
@@ -458,12 +468,17 @@ const SimpleLeads = () => {
         customers,
         users = [],
         leads,
+        leadsMeta,
+        leadsLoading,
         fetchLeads,
         fetchUsers,
         fetchCustomers,
         addCrmLead,
         updateCrmLead,
         assignCrmLead,
+        claimCrmLead,
+        deleteCrmLead,
+        bulkImportLeads,
         mergeDuplicateLead,
     } = useAppStore();
     const { openOrCreateConversationForLead } = useWhatsAppStore();
@@ -473,16 +488,6 @@ const SimpleLeads = () => {
     const isCustomerAdmin = ['ADMIN', 'CUSTOMER_ADMIN'].includes(normalizedRole);
     const isAgent = normalizedRole === 'AGENT';
 
-    useEffect(() => {
-        if (!isApiAuthEnabled()) return;
-        fetchLeads().catch((err) => toast.error(err?.message || 'Failed to load leads.'));
-        if (isSuperAdmin || isCustomerAdmin) {
-            fetchUsers().catch((err) => toast.error(err?.message || 'Failed to load workspace users.'));
-        }
-        if (isSuperAdmin) {
-            fetchCustomers().catch((err) => toast.error(err?.message || 'Failed to load workspaces.'));
-        }
-    }, [isSuperAdmin, isCustomerAdmin, fetchLeads, fetchUsers, fetchCustomers]);
     const defaultCustomerId =
         selectedAccount?.id && selectedAccount.id !== 'platform'
             ? selectedAccount.id
@@ -493,9 +498,36 @@ const SimpleLeads = () => {
     const [filterAssigned, setFilterAssigned] = useState('');
     const [filterSource, setFilterSource] = useState('');
     const [filterCustomer, setFilterCustomer] = useState('All');
+    const [page, setPage] = useState(1);
 
     const [editingLead, setEditingLead] = useState(null);
     const [duplicateReview, setDuplicateReview] = useState(null); // { match, incomingLead }
+    const [importModalOpen, setImportModalOpen] = useState(false);
+
+    useEffect(() => {
+        if (!isApiAuthEnabled()) return;
+        const timer = setTimeout(() => {
+            fetchLeads({
+                page,
+                limit: 50,
+                ...(searchTerm.trim() ? { search: searchTerm.trim() } : {}),
+                ...(filterStage ? { stage: filterStage } : {}),
+                ...(filterSource ? { source: filterSource } : {}),
+                ...(filterCustomer && filterCustomer !== 'All' ? { customerId: filterCustomer } : {}),
+            }).catch((err) => toast.error(err?.message || 'Failed to load leads.'));
+        }, searchTerm ? 250 : 0);
+        return () => clearTimeout(timer);
+    }, [page, searchTerm, filterStage, filterSource, filterCustomer, fetchLeads]);
+
+    useEffect(() => {
+        if (!isApiAuthEnabled()) return;
+        if (isSuperAdmin || isCustomerAdmin) {
+            fetchUsers().catch((err) => toast.error(err?.message || 'Failed to load workspace users.'));
+        }
+        if (isSuperAdmin) {
+            fetchCustomers().catch((err) => toast.error(err?.message || 'Failed to load workspaces.'));
+        }
+    }, [isSuperAdmin, isCustomerAdmin, fetchUsers, fetchCustomers]);
 
     const workspaceAgents = useMemo(() => {
         return (users || []).filter((u) => {
@@ -511,9 +543,14 @@ const SimpleLeads = () => {
     const activeCustomerScope = resolveScopedCustomerId(role, selectedAccount, filterCustomer, user);
 
     const filteredLeads = useMemo(() => {
-        if (activeCustomerScope === '__unassigned__') return [];
+        if (isAgent && activeCustomerScope === '__unassigned__') return [];
         return leads.filter((l) => {
-            if (activeCustomerScope !== 'All' && l.customerId !== activeCustomerScope) return false;
+            // Super Admin & Customer Admin see the Shared Leads Pool (only filter by customerId if explicitly chosen)
+            if (isAgent) {
+                if (activeCustomerScope !== 'All' && l.customerId !== activeCustomerScope) return false;
+            } else if (filterCustomer && filterCustomer !== 'All') {
+                if (l.customerId !== filterCustomer) return false;
+            }
 
             // Tenant Isolation & Agent Access Restrictions
             if (isAgent) {
@@ -531,7 +568,7 @@ const SimpleLeads = () => {
                 } else if (filterAssigned) {
                     if (l.assigned_to !== filterAssigned) return false;
                 } else {
-                    // Agent can only see leads assigned to them + unassigned leads for triage
+                    // Agent can only see leads assigned to them + unassigned leads from their own tenant
                     if (!isAssignedToAgent && !isUnassigned) return false;
                 }
             } else if (filterAssigned && l.assigned_to !== filterAssigned) {
@@ -551,7 +588,7 @@ const SimpleLeads = () => {
             }
             return true;
         });
-    }, [leads, activeCustomerScope, isAgent, user, filterStage, filterAssigned, filterSource, searchTerm]);
+    }, [leads, activeCustomerScope, filterCustomer, isAgent, user, filterStage, filterAssigned, filterSource, searchTerm]);
 
     const handleStageChange = async (id, newStage) => {
         try {
@@ -574,10 +611,20 @@ const SimpleLeads = () => {
     const handleClaimLead = async (lead) => {
         if (!user?.id) return;
         try {
-            await assignCrmLead(lead.id, user.id);
+            await claimCrmLead(lead.id);
             toast.success(`Claimed "${lead.name}" into your assigned leads.`);
         } catch (err) {
             toast.error(err?.message || 'Failed to claim lead');
+        }
+    };
+
+    const handleDeleteLead = async (lead) => {
+        if (!window.confirm(`Delete lead "${lead.name || lead.phone}"? This action archives the lead.`)) return;
+        try {
+            await deleteCrmLead(lead.id);
+            toast.success(`Lead "${lead.name || lead.phone}" deleted.`);
+        } catch (err) {
+            toast.error(err?.message || 'Failed to delete lead');
         }
     };
 
@@ -683,32 +730,46 @@ const SimpleLeads = () => {
                 isOpen={Boolean(duplicateReview)}
                 duplicateMatch={duplicateReview?.match}
                 incomingLead={duplicateReview?.incomingLead}
-                onMerge={() => {
-                    if (duplicateReview?.match?.existingLead) {
-                        mergeDuplicateLead({
-                            existingLeadId: duplicateReview.match.existingLead.id,
-                            existingContactId: duplicateReview.match.existingContact?.id || null,
-                            incomingLead: duplicateReview.incomingLead,
-                        });
-                        toast.success('Merged incoming details into existing lead.');
+                onMerge={async () => {
+                    try {
+                        if (duplicateReview?.match?.existingLead) {
+                            await mergeDuplicateLead({
+                                existingLeadId: duplicateReview.match.existingLead.id,
+                                existingContactId: duplicateReview.match.existingContact?.id || null,
+                                incomingLead: duplicateReview.incomingLead,
+                            });
+                            toast.success('Merged incoming details into existing lead.');
+                        }
+                        setDuplicateReview(null);
+                        setEditingLead(null);
+                    } catch (err) {
+                        toast.error(err?.message || 'Failed to merge duplicate lead.');
                     }
-                    setDuplicateReview(null);
-                    setEditingLead(null);
                 }}
                 onSkip={() => {
                     toast.warning('Skipped duplicate lead creation.');
                     setDuplicateReview(null);
                     setEditingLead(null);
                 }}
-                onCreateAnyway={() => {
-                    if (duplicateReview?.incomingLead) {
-                        addCrmLead(duplicateReview.incomingLead, { forceCreate: true });
-                        toast.success('Created new lead record despite duplicate match.');
+                onCreateAnyway={async () => {
+                    try {
+                        if (duplicateReview?.incomingLead) {
+                            await addCrmLead(duplicateReview.incomingLead, { forceCreate: true });
+                            toast.success('Created new lead record despite duplicate match.');
+                        }
+                        setDuplicateReview(null);
+                        setEditingLead(null);
+                    } catch (err) {
+                        toast.error(err?.message || 'Failed to create lead.');
                     }
-                    setDuplicateReview(null);
-                    setEditingLead(null);
                 }}
                 onClose={() => setDuplicateReview(null)}
+            />
+
+            <LeadImportModal
+                isOpen={importModalOpen}
+                onClose={() => setImportModalOpen(false)}
+                onImport={bulkImportLeads}
             />
 
             {/* Header Area */}
@@ -746,14 +807,24 @@ const SimpleLeads = () => {
                         <span>Add Lead</span>
                     </button>
                     {!isAgent && (
-                        <button
-                            type="button"
-                            onClick={exportToCSV}
-                            className="h-10 px-3.5 sm:px-4 bg-[#1C1F26] border border-[#2D333B] hover:border-[#8B5CF6] text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 whitespace-nowrap"
-                        >
-                            <Download size={15} className="shrink-0" />
-                            <span>Export Intel</span>
-                        </button>
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => setImportModalOpen(true)}
+                                className="h-10 px-3.5 sm:px-4 bg-[#1C1F26] border border-[#2D333B] hover:border-emerald-500 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                            >
+                                <Upload size={15} className="shrink-0 text-emerald-400" />
+                                <span>Import CSV/Excel</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={exportToCSV}
+                                className="h-10 px-3.5 sm:px-4 bg-[#1C1F26] border border-[#2D333B] hover:border-[#8B5CF6] text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+                            >
+                                <Download size={15} className="shrink-0" />
+                                <span>Export Intel</span>
+                            </button>
+                        </>
                     )}
                 </div>
             </div>
@@ -1018,6 +1089,17 @@ const SimpleLeads = () => {
                                                 <FileEdit size={15} />
                                             </button>
                                         )}
+                                        {!isAgent && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleDeleteLead(lead)}
+                                                aria-label={`Mobile delete ${lead.name}`}
+                                                className="h-9 w-9 inline-flex items-center justify-center text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 border border-rose-500/20 rounded-xl transition-colors"
+                                                title="Delete Lead"
+                                            >
+                                                <Trash2 size={15} />
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
                             </div>
@@ -1060,6 +1142,16 @@ const SimpleLeads = () => {
                                                     {lead.created_at && (
                                                         <span className="text-[11px] text-slate-500">
                                                             {new Date(lead.created_at).toLocaleDateString()}
+                                                        </span>
+                                                    )}
+                                                    {(lead.createdByName || lead.created_by_name) && (
+                                                        <span className="text-[10px] font-bold text-slate-400 bg-white/5 px-1.5 py-0.5 rounded border border-white/10">
+                                                            Added by {lead.createdByName || lead.created_by_name}
+                                                        </span>
+                                                    )}
+                                                    {lead.externalCampaignName && (
+                                                        <span className="text-[10px] font-bold text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
+                                                            {lead.externalCampaignName}
                                                         </span>
                                                     )}
                                                 </div>
@@ -1192,6 +1284,17 @@ const SimpleLeads = () => {
                                                     <FileEdit size={16} />
                                                 </button>
                                             )}
+                                            {!isAgent && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteLead(lead)}
+                                                    aria-label={`Delete ${lead.name}`}
+                                                    className="h-9 w-9 inline-flex items-center justify-center text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 rounded-xl transition-all"
+                                                    title="Delete Lead"
+                                                >
+                                                    <Trash2 size={16} />
+                                                </button>
+                                            )}
                                         </div>
                                     </td>
                                 </tr>
@@ -1211,6 +1314,41 @@ const SimpleLeads = () => {
                             )}
                         </tbody>
                     </table>
+                </div>
+
+                {/* Pagination Bar */}
+                <div className="px-4 py-3 border-t border-[#2D333B] bg-[#16181D] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
+                    <div>
+                        {leadsLoading ? (
+                            <span>Loading leads...</span>
+                        ) : (
+                            <span>
+                                Showing <strong className="text-white">{filteredLeads.length}</strong> of{' '}
+                                <strong className="text-white">{leadsMeta?.total ?? filteredLeads.length}</strong> leads
+                            </span>
+                        )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            disabled={page <= 1 || leadsLoading}
+                            onClick={() => setPage((p) => Math.max(1, p - 1))}
+                            className="px-3 py-1.5 rounded-lg bg-[#111318] border border-[#2D333B] text-white font-bold disabled:opacity-40 hover:border-[#8B5CF6]"
+                        >
+                            Previous
+                        </button>
+                        <span className="font-bold text-slate-300">
+                            Page {leadsMeta?.page || page} of {leadsMeta?.totalPages || 1}
+                        </span>
+                        <button
+                            type="button"
+                            disabled={page >= (leadsMeta?.totalPages || 1) || leadsLoading}
+                            onClick={() => setPage((p) => p + 1)}
+                            className="px-3 py-1.5 rounded-lg bg-[#111318] border border-[#2D333B] text-white font-bold disabled:opacity-40 hover:border-[#8B5CF6]"
+                        >
+                            Next
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
