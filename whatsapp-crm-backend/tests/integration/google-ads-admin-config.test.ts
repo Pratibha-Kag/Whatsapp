@@ -6,6 +6,8 @@ import { ACTIVE_ROLES, DASHBOARD_TIERS } from '../../src/common/constants/roles'
 import { decryptSecret } from '../../src/common/utils/crypto';
 import { signAccessToken } from '../../src/common/utils/jwt';
 import { parseEnv } from '../../src/config/env';
+import { IngestService } from '../../src/modules/ingest/ingest.service';
+import { IntegrationsService } from '../../src/modules/integrations/integrations.service';
 
 const testEnv = parseEnv({
   NODE_ENV: 'test',
@@ -145,6 +147,21 @@ function createGoogleAdsTestPrisma() {
     leadActivity: {
       create: async ({ data }: { data: Record<string, unknown> }) => ({ id: nextId('act'), ...data }),
     },
+    leadTouchpoint: {
+      create: async ({ data }: { data: Record<string, unknown> }) => ({ id: nextId('tp'), ...data }),
+    },
+    contact: {
+      findFirst: async () => null,
+      create: async ({ data }: { data: Record<string, unknown> }) => ({
+        id: nextId('contact'),
+        deletedAt: null,
+        ...data,
+      }),
+      update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => ({
+        id: where.id,
+        ...data,
+      }),
+    },
     _state: { leadSources, leads },
   };
 
@@ -161,7 +178,14 @@ function makeToken(userId: string, customerId: string, role: typeof ACTIVE_ROLES
 describe('Google Ads Lead Forms — Admin Configuration Flow', () => {
   it('generates & encrypts tenant-specific webhook URL and key, never leaks secret on GET /lead-sources, and supports key regeneration', async () => {
     const prisma = createGoogleAdsTestPrisma();
-    const app = createApp({ env: testEnv, getPrisma: () => prisma });
+    const integrationsService = new IntegrationsService(() => prisma, testEnv);
+    const ingestService = new IngestService(() => prisma, testEnv);
+    const app = createApp({
+      env: testEnv,
+      getPrisma: () => prisma,
+      integrationsService,
+      ingestService,
+    });
 
     const admin1Token = makeToken(UUID_ADMIN_1, UUID_CUST_1, ACTIVE_ROLES.CUSTOMER_ADMIN, DASHBOARD_TIERS.CUSTOMER_ADMIN);
     const admin2Token = makeToken(UUID_ADMIN_2, UUID_CUST_2, ACTIVE_ROLES.CUSTOMER_ADMIN, DASHBOARD_TIERS.CUSTOMER_ADMIN);

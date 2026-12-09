@@ -25,6 +25,7 @@ import { FaFacebook, FaGoogle } from 'react-icons/fa';
 import { Link } from 'react-router-dom';
 import useAppStore, { getRolePath, normalizeRoleKey } from '../../store/useStore';
 import { apiRequest, isApiAuthEnabled } from '../../services/api';
+import { isMetaAppConfigured, launchMetaPagesLogin } from '../../lib/metaSdk';
 import {
     filterVisibleLeadSources,
     mergeDetectedSheetHeaders,
@@ -111,6 +112,8 @@ const LeadSourceHub = ({
         syncGoogleSheetsNow,
         fetchGoogleAdsWebhookConfig,
         regenerateGoogleAdsWebhookKey,
+        discoverMetaPages,
+        connectMetaPage,
     } = useAppStore();
 
     const apiMode = isApiAuthEnabled();
@@ -138,9 +141,11 @@ const LeadSourceHub = ({
         spreadsheetId: '',
         sheetName: 'Sheet1',
         webhookKey: '',
-        pageId: '',
-        accessToken: '',
     });
+    const [metaOAuthToken, setMetaOAuthToken] = useState('');
+    const [discoveredMetaPages, setDiscoveredMetaPages] = useState([]);
+    const [selectedMetaPageId, setSelectedMetaPageId] = useState('');
+    const [isMetaConnecting, setIsMetaConnecting] = useState(false);
     const [mappingDraft, setMappingDraft] = useState(activeSource?.fieldMapping || {});
     const [testingId, setTestingId] = useState(null);
     const [gsSpreadsheets, setGsSpreadsheets] = useState([]);
@@ -211,8 +216,6 @@ const LeadSourceHub = ({
                 spreadsheetId: rawMapping._spreadsheetId || rawMapping.spreadsheetId || '',
                 sheetName: rawMapping._sheetName || rawMapping.sheetName || 'Sheet1',
                 webhookKey: '',
-                pageId: rawMapping.pageId || rawMapping._pageId || '',
-                accessToken: '',
             });
             if (activeSource.id === 'google_sheets') {
                 setGsSyncInterval(resolveGoogleSyncInterval(activeSource.metadata));
@@ -244,6 +247,82 @@ const LeadSourceHub = ({
         };
     }, [activeSource?.id, targetCustomerId, fetchGoogleAdsWebhookConfig]);
 
+    useEffect(() => {
+        setMetaOAuthToken('');
+        setDiscoveredMetaPages([]);
+        setSelectedMetaPageId('');
+    }, [targetCustomerId]);
+
+    const handleConnectMetaPages = async () => {
+        if (!apiMode) {
+            toast.info('Meta Page OAuth requires live API mode and Central Meta App configuration.');
+            return;
+        }
+        if (!isMetaAppConfigured()) {
+            toast.error('Central Meta App ID (VITE_META_APP_ID) is not configured yet.');
+            return;
+        }
+        setIsMetaConnecting(true);
+        try {
+            const loginRes = await launchMetaPagesLogin();
+            const res = await discoverMetaPages(loginRes, targetCustomerId);
+            setMetaOAuthToken(res?.userAccessToken || '');
+            const pages = Array.isArray(res?.pages) ? res.pages : [];
+            setDiscoveredMetaPages(pages);
+            setSelectedMetaPageId(pages[0]?.id || '');
+            if (!pages.length) {
+                toast.warning('No Facebook Pages found for this Meta account.');
+            } else {
+                toast.success(`Found ${pages.length} Facebook Page(s). Select one to connect.`);
+            }
+        } catch (err) {
+            toast.error(err?.message || 'Meta Page OAuth failed.');
+        } finally {
+            setIsMetaConnecting(false);
+        }
+    };
+
+    const handleSaveConnectedMetaPage = async () => {
+        if (!metaOAuthToken || !selectedMetaPageId) return;
+        setIsMetaConnecting(true);
+        try {
+            await connectMetaPage(
+                { userAccessToken: metaOAuthToken, pageId: selectedMetaPageId },
+                targetCustomerId
+            );
+            setDiscoveredMetaPages([]);
+            setMetaOAuthToken('');
+            setSelectedMetaPageId('');
+            toast.success('Facebook Page & linked Instagram account connected for Lead Ads!');
+        } catch (err) {
+            toast.error(err?.message || 'Failed to connect Facebook Page.');
+        } finally {
+            setIsMetaConnecting(false);
+        }
+    };
+
+    const handleDisconnectMetaPage = async () => {
+        if (!window.confirm('Disconnect Facebook Page & Instagram Lead Ads from this workspace? Leadgen webhook ingestion will stop until you reconnect.')) {
+            return;
+        }
+        setIsMetaConnecting(true);
+        try {
+            await updateLeadSource(
+                'meta_ads',
+                { connected: false, enabled: false, metadata: {} },
+                targetCustomerId
+            );
+            setDiscoveredMetaPages([]);
+            setMetaOAuthToken('');
+            setSelectedMetaPageId('');
+            toast.info('Facebook Page disconnected.');
+        } catch (err) {
+            toast.error(err?.message || 'Failed to disconnect Facebook Page.');
+        } finally {
+            setIsMetaConnecting(false);
+        }
+    };
+
     const handleSaveConfig = async (e) => {
         e.preventDefault();
         if (!activeSource) return;
@@ -268,16 +347,6 @@ const LeadSourceHub = ({
                             credsPayload.sheetName = nextMapping._sheetName;
                         }
                     }
-                } else if (activeSource.id === 'meta_ads') {
-                    if (credentialsDraft.pageId.trim()) {
-                        nextMapping.pageId = credentialsDraft.pageId.trim();
-                    }
-                    if (credentialsDraft.accessToken.trim()) {
-                        credsPayload.accessToken = credentialsDraft.accessToken.trim();
-                        if (nextMapping.pageId) {
-                            credsPayload.pageId = nextMapping.pageId;
-                        }
-                    }
                 }
 
                 const hasSecret = Object.keys(credsPayload).length > 0;
@@ -296,7 +365,7 @@ const LeadSourceHub = ({
                     },
                     targetCustomerId
                 );
-                setCredentialsDraft((prev) => ({ ...prev, apiKey: '', webhookKey: '', accessToken: '' }));
+                setCredentialsDraft((prev) => ({ ...prev, apiKey: '', webhookKey: '' }));
                 toast.success(
                     hasSecret
                         ? `${activeSource.name} encrypted credentials & mapping saved.`
@@ -1019,6 +1088,15 @@ const LeadSourceHub = ({
 
                                 {activeSource.id === 'meta_ads' && (
                                     <div className="space-y-3">
+                                        <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs text-slate-200 space-y-1">
+                                            <p className="font-bold text-blue-200">
+                                                Facebook &amp; Instagram Lead Ads (Meta OAuth)
+                                            </p>
+                                            <p className="text-[11px] text-slate-300">
+                                                Authorize your Facebook Page via the Central Meta App. Your Page token is encrypted (AES-256-GCM) and linked Instagram Business account &amp; Lead Forms are discovered automatically.
+                                            </p>
+                                        </div>
+
                                         {activeSource.metadata?.pageName && (
                                             <div className="p-3 rounded-xl bg-[#111318] border border-emerald-500/20 text-xs space-y-1.5">
                                                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1050,42 +1128,75 @@ const LeadSourceHub = ({
                                                 )}
                                             </div>
                                         )}
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                                        <div className="space-y-1 min-w-0">
-                                            <label htmlFor="cred-meta-pageid" className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
-                                                Facebook Page ID
-                                            </label>
-                                            <input
-                                                id="cred-meta-pageid"
-                                                type="text"
-                                                value={credentialsDraft.pageId}
-                                                onChange={(e) =>
-                                                    setCredentialsDraft((prev) => ({ ...prev, pageId: e.target.value }))
-                                                }
-                                                placeholder="e.g. 104928174019283"
-                                                className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
-                                            />
-                                        </div>
-                                        <div className="space-y-1 min-w-0">
-                                            <label htmlFor="cred-meta-token" className="text-[10px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
-                                                <KeyRound size={11} />
-                                                <span>Page Leadgen Access Token</span>
-                                            </label>
-                                            <input
-                                                id="cred-meta-token"
-                                                type="password"
-                                                value={credentialsDraft.accessToken}
-                                                onChange={(e) =>
-                                                    setCredentialsDraft((prev) => ({ ...prev, accessToken: e.target.value }))
-                                                }
-                                                placeholder={
-                                                    activeSource.hasCredentials
-                                                        ? '•••••••• (encrypted in DB — enter new token to rotate)'
-                                                        : 'EAAG... (or uses connected WhatsApp token)'
-                                                }
-                                                className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
-                                            />
-                                        </div>
+
+                                        {discoveredMetaPages.length > 0 && (
+                                            <div className="p-3 rounded-xl bg-[#111318] border border-indigo-500/30 space-y-2.5">
+                                                <label htmlFor="select-meta-page" className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                                                    Select Facebook Page
+                                                </label>
+                                                <select
+                                                    id="select-meta-page"
+                                                    value={selectedMetaPageId}
+                                                    onChange={(e) => setSelectedMetaPageId(e.target.value)}
+                                                    className="w-full min-h-[40px] bg-[#1C1F26] border border-[#2D333B] rounded-xl px-3 py-2 text-xs text-white"
+                                                >
+                                                    {discoveredMetaPages.map((p) => (
+                                                        <option key={p.id} value={p.id}>
+                                                            {p.name}{p.instagramBusinessAccount?.username ? ` (@${p.instagramBusinessAccount.username})` : ''}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <button
+                                                        type="button"
+                                                        disabled={isMetaConnecting || !selectedMetaPageId}
+                                                        onClick={handleSaveConnectedMetaPage}
+                                                        className="min-h-[38px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 text-xs font-bold text-white transition-colors"
+                                                    >
+                                                        {isMetaConnecting ? 'Connecting...' : 'Connect Selected Page'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={isMetaConnecting}
+                                                        onClick={() => {
+                                                            setDiscoveredMetaPages([]);
+                                                            setMetaOAuthToken('');
+                                                            setSelectedMetaPageId('');
+                                                        }}
+                                                        className="min-h-[38px] px-3.5 rounded-xl bg-[#1C1F26] border border-[#2D333B] hover:border-slate-500 text-xs font-bold text-slate-300 transition-colors"
+                                                    >
+                                                        Cancel
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <button
+                                                type="button"
+                                                disabled={isMetaConnecting}
+                                                onClick={handleConnectMetaPages}
+                                                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#1877F2] hover:bg-[#166FE5] disabled:opacity-60 text-xs font-bold text-white flex items-center gap-2 transition-colors"
+                                            >
+                                                <FaFacebook size={14} />
+                                                <span>
+                                                    {isMetaConnecting
+                                                        ? 'Connecting...'
+                                                        : activeSource.metadata?.pageName
+                                                            ? 'Reconnect with Meta'
+                                                            : 'Connect with Meta'}
+                                                </span>
+                                            </button>
+                                            {(activeSource.connected || activeSource.metadata?.pageName) && (
+                                                <button
+                                                    type="button"
+                                                    disabled={isMetaConnecting}
+                                                    onClick={handleDisconnectMetaPage}
+                                                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-rose-500/15 border border-rose-500/30 hover:bg-rose-500/25 disabled:opacity-60 text-xs font-bold text-rose-300 transition-colors"
+                                                >
+                                                    Disconnect
+                                                </button>
+                                            )}
                                         </div>
                                     </div>
                                 )}

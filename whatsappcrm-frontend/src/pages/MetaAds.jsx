@@ -261,7 +261,7 @@ const MetaAds = () => {
                                 {apiMode
                                     ? (workspaceAds.adAccountId
                                         ? `Account: ${workspaceAds.pageName || 'Meta Ads'} (${workspaceAds.adAccountId})`
-                                        : 'Configure Meta Lead Ads Page ID & Token in Lead Sources')
+                                        : 'Connect Facebook Page & Instagram via Meta OAuth in Lead Sources')
                                     : 'Account: Apex Digital HQ (act_491823901) • Meta Instant Forms'}
                             </p>
                         </div>
@@ -294,7 +294,7 @@ const MetaAds = () => {
                             </div>
                             <p className="text-xs text-slate-400 mt-0.5 leading-relaxed break-words">
                                 {apiMode
-                                    ? 'Configure Google Ads Webhook Key & Endpoint in Lead Sources'
+                                    ? 'Copy CRM Webhook URL & Google Key from Lead Sources into Google Ads'
                                     : 'Customer CID: 481-902-1823 • Real-time Lead Forms'}
                             </p>
                         </div>

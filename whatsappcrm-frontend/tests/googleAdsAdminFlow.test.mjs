@@ -27,3 +27,4 @@ test('LeadSourceHub.jsx displays read-only CRM Webhook URL and Unique Google Key
     assert.match(hubSource, /Regenerating the Google Key will immediately invalidate the previous key/);
     assert.doesNotMatch(hubSource, /Enter exact google_key configured in Google Ads Lead Form/);
 });
+
