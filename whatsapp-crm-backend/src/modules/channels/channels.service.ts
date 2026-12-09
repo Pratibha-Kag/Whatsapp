@@ -182,6 +182,7 @@ export class ChannelsService {
     const oauthRes = await this.metaClient.exchangeOAuthCode({
       code: dto.code,
       redirectUri: dto.redirectUri,
+      allowEnvRedirectFallback: false,
     });
 
     let accessToken = oauthRes.access_token;

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app';
 import { ACTIVE_ROLES, DASHBOARD_TIERS } from '../../src/common/constants/roles';
 import { signAccessToken } from '../../src/common/utils/jwt';
+import { MetaGraphClient } from '../../src/common/services/metaGraphClient';
 import { parseEnv } from '../../src/config/env';
 
 const testEnv = parseEnv({
@@ -84,6 +85,44 @@ describe('Central Meta App (Option A) — Super Admin Status Endpoint', () => {
     const serialized = JSON.stringify(superRes.body);
     expect(serialized).not.toContain('super_secret_meta_app_secret_value');
     expect(serialized).not.toContain('super_secret_verify_token_123');
+  });
+
+  it('omits redirect_uri for JS SDK Embedded Signup code exchange even when META_OAUTH_REDIRECT_URI is set, while preserving explicit and Pages OAuth redirects', async () => {
+    const capturedUrls: string[] = [];
+    const mockFetch = (async (input: string | URL) => {
+      capturedUrls.push(String(input));
+      return new Response(
+        JSON.stringify({ access_token: 'EAAG_test_token', token_type: 'bearer' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const envWithRedirect = parseEnv({
+      ...testEnv,
+      CORS_ORIGINS: 'http://localhost:5173',
+      META_OAUTH_REDIRECT_URI: 'https://crm.example.com/admin/integrations',
+    });
+    const client = new MetaGraphClient(envWithRedirect, mockFetch);
+
+    // 1. Embedded Signup JS SDK popup flow (allowEnvRedirectFallback: false) must NOT send redirect_uri
+    await client.exchangeOAuthCode({ code: 'es_popup_code', allowEnvRedirectFallback: false });
+    expect(capturedUrls[0]).not.toContain('redirect_uri=');
+    expect(capturedUrls[0]).toContain('code=es_popup_code');
+
+    // 2. Explicit redirectUri must be sent
+    await client.exchangeOAuthCode({
+      code: 'explicit_code',
+      redirectUri: 'https://crm.example.com/custom-cb',
+    });
+    expect(capturedUrls[1]).toContain(
+      `redirect_uri=${encodeURIComponent('https://crm.example.com/custom-cb')}`
+    );
+
+    // 3. Pages OAuth server-side fallback (allowEnvRedirectFallback: true) preserves META_OAUTH_REDIRECT_URI
+    await client.exchangeOAuthCode({ code: 'pages_code', allowEnvRedirectFallback: true });
+    expect(capturedUrls[2]).toContain(
+      `redirect_uri=${encodeURIComponent('https://crm.example.com/admin/integrations')}`
+    );
   });
 });
 

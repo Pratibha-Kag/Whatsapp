@@ -1335,6 +1335,7 @@ export class IntegrationsService {
       const exchanged = await this.metaClient.exchangeOAuthCode({
         code: dto.code,
         redirectUri: dto.redirectUri,
+        allowEnvRedirectFallback: true,
       });
       userAccessToken = exchanged.access_token;
       try {

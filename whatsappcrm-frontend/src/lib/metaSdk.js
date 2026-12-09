@@ -107,7 +107,7 @@ export async function launchWhatsAppEmbeddedSignup() {
                 override_default_response_type: true,
                 extras: {
                     setup: {},
-                    featureType: '',
+                    version: 'v4',
                     sessionInfoVersion: '3',
                 },
             }

@@ -305,6 +305,7 @@ export class MetaGraphClient {
   async exchangeOAuthCode(params: {
     code: string;
     redirectUri?: string;
+    allowEnvRedirectFallback?: boolean;
   }): Promise<{ access_token: string; token_type?: string; expires_in?: number }> {
     const { appId, appSecret } = this.requireAppCredentials();
     const search = new URLSearchParams({
@@ -312,7 +313,9 @@ export class MetaGraphClient {
       client_secret: appSecret,
       code: params.code,
     });
-    const effectiveRedirect = params.redirectUri || this.env.META_OAUTH_REDIRECT_URI;
+    const effectiveRedirect =
+      params.redirectUri ||
+      (params.allowEnvRedirectFallback ? this.env.META_OAUTH_REDIRECT_URI : undefined);
     if (effectiveRedirect) {
       search.set('redirect_uri', effectiveRedirect);
     }
