@@ -59,7 +59,7 @@ export const ToastContainer = () => {
     }
 
     return (
-        <div className="fixed top-[calc(72px+env(safe-area-inset-top,0px))] sm:top-6 left-4 right-4 sm:left-auto sm:right-6 z-[45] sm:z-[100] flex flex-col gap-2 sm:gap-3 w-auto sm:min-w-[300px] sm:max-w-sm pointer-events-none [&>*]:pointer-events-auto">
+        <div className="fixed top-[calc(72px+env(safe-area-inset-top,0px))] sm:top-6 left-4 right-4 sm:left-auto sm:right-6 z-[1500] flex flex-col gap-2 sm:gap-3 w-auto sm:min-w-[300px] sm:max-w-sm pointer-events-none [&>*]:pointer-events-auto">
             <AnimatePresence>
                 {toasts.map((t) => (
                     <motion.div
