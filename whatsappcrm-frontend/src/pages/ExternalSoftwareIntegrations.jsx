@@ -1136,17 +1136,17 @@ const ExternalSoftwareIntegrations = () => {
             {/* Data Sync Preview + Activity & Error Logs */}
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-6">
                 {/* Dummy Data Sync Preview */}
-                <div className="xl:col-span-5 bg-[#1C1F26] rounded-2xl sm:rounded-[20px] border border-[#2D333B] overflow-hidden flex flex-col min-w-0">
-                    <div className="p-3.5 sm:p-5 border-b border-[#2D333B] bg-[#16181D] space-y-3">
+                <div className="xl:col-span-5 bg-[#1C1F26] rounded-2xl sm:rounded-[20px] border border-[#2D333B] overflow-hidden flex flex-col min-w-0 w-full">
+                    <div className="p-[clamp(0.875rem,0.75rem+0.5vw,1.25rem)] border-b border-[#2D333B] bg-[#16181D] space-y-3">
                         <div className="min-w-0">
-                            <h2 className="text-[15px] sm:text-[16px] font-bold text-white">
+                            <h2 className="text-[clamp(0.9375rem,0.88rem+0.25vw,1.0625rem)] font-bold text-white leading-snug">
                                 {apiMode ? 'Synchronized Data Preview' : 'Synchronized Data Preview (Demo)'}
                             </h2>
-                            <p className="text-xs text-slate-400 mt-0.5 leading-relaxed break-words">
+                            <p className="text-[clamp(0.75rem,0.72rem+0.12vw,0.8125rem)] text-slate-400 mt-1 leading-relaxed break-words">
                                 Sample customer, appointment &amp; payment records for {activeCustomer?.companyName}
                             </p>
                         </div>
-                        <div className="grid grid-cols-1 min-[340px]:grid-cols-3 bg-[#111318] p-1 rounded-xl border border-[#2D333B] gap-1 w-full">
+                        <div className="flex flex-wrap items-center bg-[#111318] p-1 rounded-xl border border-[#2D333B] gap-1 w-full">
                             {[
                                 { id: 'customers', label: 'Customers', icon: Users },
                                 { id: 'appointments', label: 'Appointments', icon: Calendar },
@@ -1156,7 +1156,7 @@ const ExternalSoftwareIntegrations = () => {
                                     key={t.id}
                                     type="button"
                                     onClick={() => setPreviewTab(t.id)}
-                                    className={`min-h-[38px] py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${previewTab === t.id
+                                    className={`flex-auto min-w-fit min-h-[38px] py-2 px-3 rounded-lg text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${previewTab === t.id
                                             ? 'bg-[#8B5CF6] text-white'
                                             : 'text-slate-400 hover:text-white'
                                         }`}
@@ -1168,9 +1168,9 @@ const ExternalSoftwareIntegrations = () => {
                         </div>
                     </div>
 
-                    <div className="p-3 sm:p-4 space-y-2.5 flex-1 overflow-y-auto max-h-[420px]">
+                    <div className={`p-[clamp(0.75rem,0.65rem+0.4vw,1.125rem)] flex-1 overflow-y-auto max-h-[420px] ${scopedPreviewRecords.length === 0 ? 'flex items-center justify-center min-h-[180px]' : 'space-y-2.5'}`}>
                         {scopedPreviewRecords.length === 0 ? (
-                            <div className="py-10 text-center text-xs text-slate-400">
+                            <div className="py-6 px-3 max-w-md mx-auto text-center text-xs leading-relaxed text-slate-400">
                                 No {previewTab} records synced yet for {activeCustomer?.companyName}. Push events to the inbound API endpoint above to populate logs.
                             </div>
                         ) : (
