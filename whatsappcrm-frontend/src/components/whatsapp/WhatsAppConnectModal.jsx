@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, QrCode, Phone, CheckCircle2, Loader2, Sparkles, AlertCircle, ShieldCheck } from 'lucide-react';
 import useWhatsAppStore from '../../store/useWhatsAppStore';
@@ -139,17 +140,20 @@ const WhatsAppConnectModal = () => {
         setAccessToken('');
     };
 
-    return (
-        <AnimatePresence>
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
-                <motion.div
-                    initial={{ scale: 0.95, opacity: 0, y: 10 }}
+    return createPortal(
+        <div className="glassmorphism-admin-root">
+            <AnimatePresence>
+                <div className="fixed inset-0 z-[1200] flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
+                    <motion.div
+                        role="dialog"
+                        aria-modal="true"
+                        initial={{ scale: 0.95, opacity: 0, y: 10 }}
                     animate={{ scale: 1, opacity: 1, y: 0 }}
                     exit={{ scale: 0.95, opacity: 0, y: 10 }}
-                    className="bg-[#1C1F26] border border-[#2D333B] rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl text-white flex flex-col"
+                    className="bg-[#1C1F26] border border-[#2D333B] rounded-2xl w-full max-w-lg max-h-[90vh] overflow-hidden shadow-2xl text-white flex flex-col"
                 >
                     {/* Modal Header */}
-                    <div className="p-5 border-b border-[#2D333B] flex items-center justify-between bg-[#16181D]">
+                    <div className="p-4 sm:p-5 border-b border-[#2D333B] flex items-center justify-between bg-[#16181D] shrink-0">
                         <div className="flex items-center gap-3">
                             <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center">
                                 <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round">
@@ -176,7 +180,7 @@ const WhatsAppConnectModal = () => {
 
                     {/* Method Switcher Tabs (demo mode only; API mode uses Cloud API credentials) */}
                     {!apiMode && (
-                        <div className="flex border-b border-[#2D333B] bg-[#111318] px-5 pt-3">
+                        <div className="flex border-b border-[#2D333B] bg-[#111318] px-5 pt-3 shrink-0">
                             <button
                                 onClick={() => setConnectMethod('qr')}
                                 className={`flex items-center gap-2 pb-3 px-3 text-xs font-bold border-b-2 transition-all ${
@@ -201,7 +205,7 @@ const WhatsAppConnectModal = () => {
                     )}
 
                     {/* Body Content */}
-                    <div className="p-6 space-y-5">
+                    <div className="p-5 sm:p-6 space-y-5 flex-1 min-h-0 overflow-y-auto">
                         {step === 'verifying' ? (
                             <div className="py-12 flex flex-col items-center justify-center text-center space-y-4">
                                 <div className="relative">
@@ -373,7 +377,7 @@ const WhatsAppConnectModal = () => {
                     </div>
 
                     {/* Modal Footer */}
-                    <div className="p-5 border-t border-[#2D333B] bg-[#16181D] flex items-center justify-between">
+                    <div className="p-4 sm:p-5 border-t border-[#2D333B] bg-[#16181D] flex items-center justify-between shrink-0">
                         <span className="text-[11px] text-slate-500 font-medium flex items-center gap-1.5">
                             {apiMode ? (
                                 <>
@@ -410,9 +414,11 @@ const WhatsAppConnectModal = () => {
                             </button>
                         </div>
                     </div>
-                </motion.div>
+                    </motion.div>
             </div>
-        </AnimatePresence>
+            </AnimatePresence>
+        </div>,
+        document.body
     );
 };
 
