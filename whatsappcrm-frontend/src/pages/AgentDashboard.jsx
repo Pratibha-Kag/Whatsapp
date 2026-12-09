@@ -145,9 +145,13 @@ const AgentDashboard = () => {
         toast.success(`Lead stage updated to ${newStage}`);
     };
 
-    const handleOpenChat = (lead) => {
-        openOrCreateConversationForLead(lead);
-        navigate(`/agent/inbox?lead=${lead.id}&phone=${encodeURIComponent(lead.phone || '')}`);
+    const handleOpenChat = async (lead) => {
+        try {
+            await openOrCreateConversationForLead(lead, scopedCustomerId);
+            navigate(`/agent/inbox?lead=${lead.id}&phone=${encodeURIComponent(lead.phone || '')}`);
+        } catch (err) {
+            toast.error(err?.message || 'Failed to open conversation');
+        }
     };
 
     const kpiCards = [

@@ -5,6 +5,7 @@ import { buildPaginationMeta, type paginationQuerySchema } from '../../common/ut
 import { getPrismaClient } from '../../config/database';
 import { enqueueMessageJob } from '../../queues';
 import { realtimeEmitter } from '../../realtime/socket';
+import { normalizeLeadPhoneE164 } from '../leads/sharedLead.utils';
 import type { z } from 'zod';
 import type {
   CreateConversationDto,
@@ -96,16 +97,133 @@ export class ConversationsService {
     };
   }
 
+  private async ensureTenantContactForConversation(
+    prisma: PrismaClient,
+    params: {
+      customerId: string;
+      channel: 'WhatsApp' | 'Telegram';
+      externalContactId: string;
+      leadId?: string | null;
+      assignedTo: string | null;
+    }
+  ) {
+    const hasContactModel =
+      typeof (prisma as unknown as { contact?: { findFirst?: unknown; create?: unknown } }).contact?.findFirst ===
+        'function' &&
+      typeof (prisma as unknown as { contact?: { create?: unknown } }).contact?.create === 'function';
+    if (!hasContactModel) return null;
+
+    const lead =
+      params.leadId &&
+      typeof (prisma as unknown as { lead?: { findFirst?: unknown } }).lead?.findFirst === 'function'
+        ? await prisma.lead.findFirst({
+            where: { id: params.leadId, deletedAt: null },
+          })
+        : null;
+
+    const rawPhone = String(lead?.phone || params.externalContactId || '').trim();
+    const normalizedPhone = normalizeLeadPhoneE164(rawPhone);
+
+    const existingContact = await prisma.contact.findFirst({
+      where: {
+        customerId: params.customerId,
+        deletedAt: null,
+        OR: [
+          ...(rawPhone ? [{ phone: rawPhone }] : []),
+          ...(normalizedPhone && normalizedPhone !== rawPhone ? [{ phone: normalizedPhone }] : []),
+          ...(lead?.id ? [{ leadId: lead.id }] : []),
+        ],
+      },
+    });
+
+    if (existingContact) {
+      if (lead?.id && !existingContact.leadId && typeof prisma.contact.update === 'function') {
+        return prisma.contact.update({
+          where: { id: existingContact.id },
+          data: { leadId: lead.id },
+        });
+      }
+      return existingContact;
+    }
+
+    try {
+      return await prisma.contact.create({
+        data: {
+          customerId: params.customerId,
+          leadId: lead?.id ?? params.leadId ?? null,
+          assignedTo: params.assignedTo,
+          name: lead?.name || rawPhone || 'Contact',
+          phone: normalizedPhone || rawPhone || 'unknown',
+          email: lead?.email ?? null,
+          companyName: lead?.companyName ?? null,
+          channel: params.channel,
+          source: lead?.source || params.channel,
+          // Never copy another tenant's consent records onto a newly created tenant Contact.
+          consentStatus: 'Consent_Pending',
+          customerSince: new Date(),
+        },
+      });
+    } catch (err) {
+      if (typeof err === 'object' && err !== null && (err as { code?: string }).code === 'P2002') {
+        return prisma.contact.findFirst({
+          where: {
+            customerId: params.customerId,
+            deletedAt: null,
+            OR: [
+              ...(rawPhone ? [{ phone: rawPhone }] : []),
+              ...(normalizedPhone && normalizedPhone !== rawPhone ? [{ phone: normalizedPhone }] : []),
+            ],
+          },
+        });
+      }
+      throw err;
+    }
+  }
+
   async create(dto: CreateConversationDto, actor: ConversationActorContext) {
     const prisma = this.getPrisma();
+    // Super Admin must explicitly select a valid Customer workspace; never infer from lead.customerId.
     const customerId =
       actor.role === ACTIVE_ROLES.SUPER_ADMIN
-        ? (dto.customerId ?? actor.tenantCustomerId)
+        ? (dto.customerId ?? null)
         : actor.tenantCustomerId;
 
     if (!customerId) {
-      throw new BadRequestError('customerId is required to create a conversation');
+      throw new BadRequestError('A valid Customer workspace (customerId) is required to create a conversation');
     }
+
+    if (typeof (prisma as unknown as { customer?: { findFirst?: unknown } }).customer?.findFirst === 'function') {
+      const customer = await prisma.customer.findFirst({
+        where: { id: customerId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!customer) {
+        throw new BadRequestError('Selected Customer workspace was not found');
+      }
+    }
+
+    // Validate assignedTo belongs to the target tenant; never transfer cross-tenant assignments.
+    let resolvedAssignedTo: string | null =
+      actor.dashboardTier === DASHBOARD_TIERS.AGENT ? actor.userId : null;
+    if (dto.assignedTo && actor.dashboardTier !== DASHBOARD_TIERS.AGENT) {
+      if (typeof (prisma as unknown as { user?: { findFirst?: unknown } }).user?.findFirst === 'function') {
+        const tenantUser = await prisma.user.findFirst({
+          where: { id: dto.assignedTo, customerId, deletedAt: null },
+          select: { id: true },
+        });
+        resolvedAssignedTo = tenantUser ? tenantUser.id : null;
+      } else {
+        resolvedAssignedTo = null;
+      }
+    }
+
+    const contact = await this.ensureTenantContactForConversation(prisma, {
+      customerId,
+      channel: dto.channel,
+      externalContactId: dto.externalContactId,
+      leadId: dto.leadId,
+      assignedTo: resolvedAssignedTo,
+    });
 
     const existing = await prisma.conversation.findFirst({
       where: {
@@ -123,7 +241,7 @@ export class ConversationsService {
     });
 
     if (existing) {
-      return { conversation: existing, created: false };
+      return { conversation: existing, contact, created: false };
     }
 
     let channelAccount = await prisma.channelAccount.findFirst({
@@ -142,24 +260,45 @@ export class ConversationsService {
       });
     }
 
-    const conversation = await prisma.conversation.create({
-      data: {
-        customerId,
-        channelAccountId: channelAccount.id,
-        leadId: dto.leadId ?? null,
-        assignedTo: dto.assignedTo ?? (actor.dashboardTier === DASHBOARD_TIERS.AGENT ? actor.userId : null),
-        channel: dto.channel,
-        externalContactId: dto.externalContactId,
-        tags: dto.tags ?? [],
-      },
-      include: {
-        lead: { select: { id: true, name: true, phone: true, stage: true } },
-        assignedUser: { select: { id: true, name: true, email: true } },
-      },
-    });
+    let conversation;
+    try {
+      conversation = await prisma.conversation.create({
+        data: {
+          customerId,
+          channelAccountId: channelAccount.id,
+          leadId: dto.leadId ?? null,
+          assignedTo: resolvedAssignedTo,
+          channel: dto.channel,
+          externalContactId: dto.externalContactId,
+          tags: dto.tags ?? [],
+        },
+        include: {
+          lead: { select: { id: true, name: true, phone: true, stage: true } },
+          assignedUser: { select: { id: true, name: true, email: true } },
+        },
+      });
+    } catch (err) {
+      if (typeof err === 'object' && err !== null && (err as { code?: string }).code === 'P2002') {
+        const concurrent = await prisma.conversation.findFirst({
+          where: {
+            customerId,
+            channel: dto.channel,
+            externalContactId: dto.externalContactId,
+          },
+          include: {
+            lead: { select: { id: true, name: true, phone: true, stage: true } },
+            assignedUser: { select: { id: true, name: true, email: true } },
+          },
+        });
+        if (concurrent) {
+          return { conversation: concurrent, contact, created: false };
+        }
+      }
+      throw err;
+    }
 
     realtimeEmitter.emitToTenant(customerId, 'conversation:updated', conversation);
-    return { conversation, created: true };
+    return { conversation, contact, created: true };
   }
 
   async update(id: string, dto: UpdateConversationDto, actor: ConversationActorContext) {

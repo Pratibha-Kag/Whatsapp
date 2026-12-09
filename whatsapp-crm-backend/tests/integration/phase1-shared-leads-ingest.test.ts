@@ -9,6 +9,7 @@ import { encryptSecret } from '../../src/common/utils/crypto';
 import { signAccessToken } from '../../src/common/utils/jwt';
 import { parseEnv } from '../../src/config/env';
 import { ChannelsService } from '../../src/modules/channels/channels.service';
+import { ConversationsService } from '../../src/modules/conversations/conversations.service';
 import { IngestService } from '../../src/modules/ingest/ingest.service';
 import { LeadsService } from '../../src/modules/leads/leads.service';
 import { upsertSharedLeadSafe } from '../../src/modules/leads/sharedLead.utils';
@@ -148,6 +149,8 @@ function createPhase1MockPrisma() {
     },
   ];
 
+  const contacts: Array<Record<string, unknown>> = [];
+  const conversations: Array<Record<string, unknown>> = [];
   const leadSources: Array<Record<string, unknown>> = [];
   const receipts = new Set<string>();
   const externalSyncLogs: Array<Record<string, unknown>> = [];
@@ -266,6 +269,32 @@ function createPhase1MockPrisma() {
     channelAccount: {
       findFirst: async ({ where }: { where?: Record<string, unknown> }) =>
         channels.find((c) => matchesWhere(c, where)) ?? null,
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        const ch = { id: crypto.randomUUID(), ...data, deletedAt: null };
+        channels.push(ch);
+        return ch;
+      },
+    },
+    conversation: {
+      findFirst: async ({ where }: { where?: Record<string, unknown> }) =>
+        conversations.find((c) => {
+          if (where?.customerId && c.customerId !== where.customerId) return false;
+          if (where?.channel && c.channel !== where.channel) return false;
+          if (where?.externalContactId && c.externalContactId !== where.externalContactId) return false;
+          if (Array.isArray(where?.OR)) {
+            return (where.OR as Array<Record<string, unknown>>).some(
+              (clause) =>
+                (clause.externalContactId && c.externalContactId === clause.externalContactId) ||
+                (clause.leadId && c.leadId === clause.leadId)
+            );
+          }
+          return true;
+        }) ?? null,
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        const conv = { id: crypto.randomUUID(), ...data, createdAt: new Date(), updatedAt: new Date() };
+        conversations.push(conv);
+        return conv;
+      },
     },
     inboundEventReceipt: {
       findUnique: async ({ where }: { where: { customerId_externalEventId?: { customerId: string; externalEventId: string } } }) => {
@@ -293,17 +322,36 @@ function createPhase1MockPrisma() {
       },
     },
     contact: {
-      findFirst: async () => null,
-      create: async ({ data }: { data: Record<string, unknown> }) => ({
-        id: crypto.randomUUID(),
-        ...data,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      }),
-      update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => ({
-        id: where.id,
-        ...data,
-      }),
+      findFirst: async ({ where }: { where?: Record<string, unknown> }) =>
+        contacts.find((c) => {
+          if (where?.customerId && c.customerId !== where.customerId) return false;
+          if (where?.deletedAt === null && c.deletedAt !== null) return false;
+          if (Array.isArray(where?.OR)) {
+            return (where.OR as Array<Record<string, unknown>>).some(
+              (clause) =>
+                (clause.phone && c.phone === clause.phone) ||
+                (clause.leadId && c.leadId === clause.leadId)
+            );
+          }
+          return true;
+        }) ?? null,
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        const created = {
+          id: crypto.randomUUID(),
+          ...data,
+          deletedAt: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        contacts.push(created);
+        return created;
+      },
+      update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+        const idx = contacts.findIndex((c) => c.id === where.id);
+        if (idx === -1) throw new Error('Contact not found');
+        contacts[idx] = { ...contacts[idx], ...data, updatedAt: new Date() };
+        return contacts[idx];
+      },
     },
     activityLog: {
       create: async () => ({ id: crypto.randomUUID() }),
@@ -314,7 +362,7 @@ function createPhase1MockPrisma() {
     $transaction: async <T>(arg: (tx: unknown) => Promise<T>) => arg(prisma),
   };
 
-  return { prisma: prisma as unknown as PrismaClient, leads, leadSources, externalSyncLogs };
+  return { prisma: prisma as unknown as PrismaClient, leads, contacts, conversations, leadSources, externalSyncLogs };
 }
 
 function makeToken(role: string, dashboardTier: string, userId: string, customerId: string | null, email: string) {
@@ -339,6 +387,7 @@ describe('Phase 1 Shared Leads, Deduplication, Ingest & Isolation', () => {
     app = createApp({
       env: testEnv,
       leadsService: new LeadsService(() => mockDb.prisma),
+      conversationsService: new ConversationsService(() => mockDb.prisma),
       ingestService: new IngestService(() => mockDb.prisma, testEnv),
       checkDatabaseReady: async () => true,
       checkRedisReady: async () => true,
@@ -547,6 +596,73 @@ describe('Phase 1 Shared Leads, Deduplication, Ingest & Isolation', () => {
     await expect(initQueuesAndWorkers(prodEnv, mockDb.prisma)).rejects.toThrow(
       /REDIS_URL is required in production/
     );
+  });
+
+  it('drops cross-tenant assignedTo, requires Super Admin workspace, and auto-creates tenant-owned Contact on Shared Lead chat handoff', async () => {
+    const admin2Token = makeToken(ACTIVE_ROLES.CUSTOMER_ADMIN, DASHBOARD_TIERS.CUSTOMER_ADMIN, UUID_ADMIN_2, UUID_CUST_2, 'adminB@t2.com');
+    const superToken = makeToken(ACTIVE_ROLES.SUPER_ADMIN, DASHBOARD_TIERS.SUPER_ADMIN, UUID_SUPER, null, 'super@crm.com');
+
+    // 1. Customer Admin B opens Shared Lead from Tenant 1 while passing Tenant 1 Agent as assignedTo
+    const handoffRes = await request(app)
+      .post('/api/v1/conversations')
+      .set('Authorization', `Bearer ${admin2Token}`)
+      .send({
+        leadId: '10000000-0000-4000-8000-000000000001',
+        channel: 'WhatsApp',
+        externalContactId: '+919876543210',
+        assignedTo: UUID_AGENT_1, // belongs to UUID_CUST_1, NOT UUID_CUST_2
+      });
+
+    expect(handoffRes.status).toBe(201);
+    expect(handoffRes.body.data.customerId).toBe(UUID_CUST_2);
+    expect(handoffRes.body.data.assignedTo).toBeNull();
+    const tenant2Contacts = mockDb.contacts.filter((c) => c.customerId === UUID_CUST_2);
+    expect(tenant2Contacts).toHaveLength(1);
+    // Consent is never copied from another tenant or Shared Lead
+    expect(tenant2Contacts[0].consentStatus).toBe('Consent_Pending');
+
+    // Re-opening does not create duplicate Contact or Conversation in Tenant 2
+    const repeatRes = await request(app)
+      .post('/api/v1/conversations')
+      .set('Authorization', `Bearer ${admin2Token}`)
+      .send({
+        leadId: '10000000-0000-4000-8000-000000000001',
+        channel: 'WhatsApp',
+        externalContactId: '+919876543210',
+      });
+    expect(repeatRes.status).toBe(200);
+    expect(mockDb.contacts.filter((c) => c.customerId === UUID_CUST_2)).toHaveLength(1);
+    expect(mockDb.conversations.filter((c) => c.customerId === UUID_CUST_2)).toHaveLength(1);
+
+    // 2. Super Admin without customerId on a customerId=null Shared Lead must be rejected (400)
+    const missingWorkspaceRes = await request(app)
+      .post('/api/v1/conversations')
+      .set('Authorization', `Bearer ${superToken}`)
+      .send({
+        leadId: '10000000-0000-4000-8000-000000000003',
+        channel: 'WhatsApp',
+        externalContactId: '+919876543212',
+      });
+    expect(missingWorkspaceRes.status).toBe(400);
+
+    // 3. Super Admin with explicit customerId=UUID_CUST_2 succeeds and isolates Contact/Conversation to UUID_CUST_2
+    const validSuperRes = await request(app)
+      .post('/api/v1/conversations')
+      .set('Authorization', `Bearer ${superToken}`)
+      .send({
+        customerId: UUID_CUST_2,
+        leadId: '10000000-0000-4000-8000-000000000003',
+        channel: 'WhatsApp',
+        externalContactId: '+919876543212',
+      });
+    expect(validSuperRes.status).toBe(201);
+    expect(validSuperRes.body.data.customerId).toBe(UUID_CUST_2);
+    expect(mockDb.contacts.filter((c) => c.customerId === UUID_CUST_2 && c.phone === '+919876543212')).toHaveLength(1);
+
+    // Original Shared Lead attribution & source remain untouched
+    const originalLead = mockDb.leads.find((l) => l.id === '10000000-0000-4000-8000-000000000001');
+    expect(originalLead?.source).toBe('Manual');
+    expect(originalLead?.createdByUserId).toBe(UUID_ADMIN_1);
   });
 });
 

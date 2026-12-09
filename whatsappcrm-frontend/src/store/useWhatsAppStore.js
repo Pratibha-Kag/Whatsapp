@@ -518,12 +518,20 @@ const useWhatsAppStore = create((set, get) => ({
         });
     },
 
-    openOrCreateConversationForLead: async (lead) => {
+    openOrCreateConversationForLead: async (lead, targetCustomerId = null) => {
         if (!lead) return null;
+        const resolvedCustomerId =
+            targetCustomerId && targetCustomerId !== 'All' && targetCustomerId !== 'platform'
+                ? targetCustomerId
+                : null;
+        if (isApiAuthEnabled() && !resolvedCustomerId) {
+            throw new Error('Please select a Customer Workspace before opening a conversation.');
+        }
+
         const state = get();
         const leadPhoneTail = String(lead.phone || '').replace(/\D/g, '').slice(-9);
         const existing = state.conversations.find((c) => {
-            if (lead.customerId && c.customerId !== lead.customerId) return false;
+            if (resolvedCustomerId && c.customerId !== resolvedCustomerId) return false;
             if (lead.id && String(c.lead_id) === String(lead.id)) return true;
             const cTail = String(c.lead_phone || '').replace(/\D/g, '').slice(-9);
             return leadPhoneTail.length >= 7 && cTail === leadPhoneTail;
@@ -533,20 +541,23 @@ const useWhatsAppStore = create((set, get) => ({
             return existing.id;
         }
         if (isApiAuthEnabled()) {
+            // Never pass cross-tenant assignedTo; only forward if lead belongs to the same workspace.
+            const sameTenantAssignee =
+                lead.assigned_to && lead.customerId && lead.customerId === resolvedCustomerId
+                    ? lead.assigned_to
+                    : undefined;
             const res = await apiRequest('/conversations', {
                 method: 'POST',
                 body: {
-                    ...(lead.customerId && lead.customerId !== 'All' && lead.customerId !== 'platform'
-                        ? { customerId: lead.customerId }
-                        : {}),
+                    customerId: resolvedCustomerId,
                     ...(lead.id ? { leadId: lead.id } : {}),
                     channel: lead.source === 'Telegram' ? 'Telegram' : 'WhatsApp',
                     externalContactId: lead.phone || lead.email || lead.name || 'unknown',
-                    ...(lead.assigned_to ? { assignedTo: lead.assigned_to } : {}),
+                    ...(sameTenantAssignee ? { assignedTo: sameTenantAssignee } : {}),
                     tags: lead.stage ? [lead.stage] : [],
                 },
             });
-            const created = normalizeApiConversation(res?.data);
+            const created = normalizeApiConversation(res?.data?.conversation || res?.data);
             set((prev) => ({
                 conversations: prev.conversations.some((c) => c.id === created.id)
                     ? prev.conversations

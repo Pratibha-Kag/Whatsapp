@@ -628,9 +628,26 @@ const SimpleLeads = () => {
         }
     };
 
-    const handleOpenLeadChat = (lead) => {
-        openOrCreateConversationForLead(lead);
-        navigate(`/${getRolePath(role)}/inbox?lead=${lead.id}&phone=${encodeURIComponent(lead.phone || '')}`);
+    const handleOpenLeadChat = async (lead) => {
+        const targetWorkspaceId = isSuperAdmin
+            ? (filterCustomer && filterCustomer !== 'All'
+                ? filterCustomer
+                : selectedAccount?.id && selectedAccount.id !== 'platform'
+                ? selectedAccount.id
+                : null)
+            : (user?.customerId || (selectedAccount?.id && selectedAccount.id !== 'platform' ? selectedAccount.id : null));
+
+        if (isApiAuthEnabled() && !targetWorkspaceId) {
+            toast.error('Please select a Customer Workspace in the filter before opening a WhatsApp chat.');
+            return;
+        }
+
+        try {
+            await openOrCreateConversationForLead(lead, targetWorkspaceId || defaultCustomerId);
+            navigate(`/${getRolePath(role)}/inbox?lead=${lead.id}&phone=${encodeURIComponent(lead.phone || '')}`);
+        } catch (err) {
+            toast.error(err?.message || 'Failed to open conversation');
+        }
     };
 
     const handleSaveProfile = async (formData) => {
