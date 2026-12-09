@@ -16,18 +16,13 @@ export interface CreateSettingsRouterOptions {
 export function createSettingsRouter(options: CreateSettingsRouterOptions = {}): Router {
   const env = options.env ?? getEnv();
   const settingsService = options.settingsService ?? new SettingsService(getPrismaClient);
-  const controller = new SettingsController(settingsService, env);
+  const controller = new SettingsController(settingsService);
   const authenticate = createAuthenticateJwt(env);
 
   const router = Router();
   router.use(authenticate);
 
   router.get('/branding', asyncHandler(controller.getBranding));
-  router.get(
-    '/meta-status',
-    requireRoles(ACTIVE_ROLES.SUPER_ADMIN),
-    asyncHandler(controller.getMetaStatus)
-  );
   router.put(
     '/branding',
     requireRoles(ACTIVE_ROLES.SUPER_ADMIN),

@@ -22,7 +22,7 @@ const WhatsAppConnectModal = () => {
     } = useWhatsAppStore();
     const apiMode = isApiAuthEnabled();
     const [connectMethod, setConnectMethod] = useState(apiMode ? 'phone' : 'qr'); // 'qr' | 'phone'
-    const [showManualFallback, setShowManualFallback] = useState(false);
+    const [showManualFallback, setShowManualFallback] = useState(!isMetaEmbeddedSignupConfigured());
     const [targetCustomerId, setTargetCustomerId] = useState('');
     const [phoneNumber, setPhoneNumber] = useState('');
     const [businessName, setBusinessName] = useState('');
@@ -288,7 +288,7 @@ const WhatsAppConnectModal = () => {
                                             <button
                                                 type="button"
                                                 onClick={handleEmbeddedSignup}
-                                                disabled={isConnecting || !isMetaEmbeddedSignupConfigured()}
+                                                disabled={isConnecting}
                                                 className="px-4 py-2 rounded-xl bg-[#1877F2] hover:bg-[#166FE5] disabled:opacity-60 text-xs font-bold text-white transition-colors shrink-0"
                                             >
                                                 Connect with Meta
@@ -296,15 +296,15 @@ const WhatsAppConnectModal = () => {
                                         </div>
                                         {!isMetaEmbeddedSignupConfigured() && (
                                             <p className="text-[11px] text-amber-300">
-                                                Central Meta Embedded Signup is awaiting platform configuration by your Super Admin (`VITE_META_APP_ID`, `VITE_META_EMBEDDED_SIGNUP_CONFIG_ID`).
+                                                Central Meta App ID / Embedded Signup Config ID (`VITE_META_APP_ID`, `VITE_META_EMBEDDED_SIGNUP_CONFIG_ID`) not configured yet. You can use Manual System User credentials below.
                                             </p>
                                         )}
                                         <button
                                             type="button"
                                             onClick={() => setShowManualFallback((p) => !p)}
-                                            className="text-[11px] font-bold text-slate-400 hover:text-indigo-300"
+                                            className="text-[11px] font-bold text-indigo-400 hover:text-indigo-300"
                                         >
-                                            {showManualFallback ? 'Hide Manual System User Fallback ▲' : 'Advanced: Manual System User Fallback (Exceptional Setup) ▼'}
+                                            {showManualFallback ? 'Hide Manual System User Fallback ▲' : 'Use Manual System User Credentials ▼'}
                                         </button>
                                     </div>
                                 )}
@@ -399,21 +399,19 @@ const WhatsAppConnectModal = () => {
                             >
                                 Cancel
                             </button>
-                            {(!apiMode || showManualFallback) && (
-                                <button
-                                    onClick={handleConnect}
-                                    disabled={isConnecting || step === 'connected'}
-                                    className="px-5 py-2 rounded-xl text-xs font-bold bg-[#8B5CF6] hover:bg-[#7C3AED] text-white shadow-lg shadow-[#8B5CF6]/20 transition-all flex items-center gap-2 disabled:opacity-50 active:scale-95"
-                                >
-                                    {isConnecting ? (
-                                        <>
-                                            <Loader2 size={14} className="animate-spin" /> Connecting...
-                                        </>
-                                    ) : (
-                                        apiMode ? 'Connect WhatsApp' : 'Simulate Connection'
-                                    )}
-                                </button>
-                            )}
+                            <button
+                                onClick={handleConnect}
+                                disabled={isConnecting || step === 'connected'}
+                                className="px-5 py-2 rounded-xl text-xs font-bold bg-[#8B5CF6] hover:bg-[#7C3AED] text-white shadow-lg shadow-[#8B5CF6]/20 transition-all flex items-center gap-2 disabled:opacity-50 active:scale-95"
+                            >
+                                {isConnecting ? (
+                                    <>
+                                        <Loader2 size={14} className="animate-spin" /> Connecting...
+                                    </>
+                                ) : (
+                                    apiMode ? 'Connect WhatsApp' : 'Simulate Connection'
+                                )}
+                            </button>
                         </div>
                     </div>
                     </motion.div>

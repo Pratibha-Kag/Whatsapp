@@ -15,12 +15,9 @@ import {
     EyeOff,
     Sparkles,
     Building2,
-    ShieldCheck,
-    Copy,
 } from 'lucide-react';
 import useAppStore, { normalizeRoleKey } from '../store/useStore';
-import { apiRequest, isApiAuthEnabled } from '../services/api';
-import { isMetaAppConfigured, isMetaEmbeddedSignupConfigured } from '../lib/metaSdk';
+import api, { isApiAuthEnabled } from '../services/api';
 import { toast } from '../components/ui/Toast';
 import {
     DEFAULT_BRANDING,
@@ -55,14 +52,6 @@ const Settings = () => {
     const isCustomerAdmin = ['ADMIN', 'CUSTOMER_ADMIN'].includes(normalizedRole);
     const canView = ['SUPER_ADMIN', 'ADMIN', 'CUSTOMER_ADMIN', 'AGENT', 'CUSTOMER_SUPPORT', 'SUPPORT'].includes(normalizedRole);
     const logoInputRef = useRef(null);
-    const [metaStatus, setMetaStatus] = useState(null);
-
-    useEffect(() => {
-        if (!isApiAuthEnabled() || !isSuperAdmin) return;
-        apiRequest('/settings/meta-status')
-            .then((res) => setMetaStatus(res?.data || null))
-            .catch(() => {});
-    }, [isSuperAdmin]);
 
     // Profile State
     const [profileData, setProfileData] = useState({
@@ -758,90 +747,6 @@ const Settings = () => {
                             </div>
                         </div>
                     </div>
-                </motion.div>
-                )}
-
-                {/* Central Meta App Status (Super Admin Only — Option A) */}
-                {isSuperAdmin && (
-                <motion.div
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.1 }}
-                    className="bg-[#1C1F26] p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border border-[#2D333B] lg:col-span-2 space-y-4"
-                >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3.5 border-b border-[#2D333B]/60">
-                        <div className="flex items-start sm:items-center gap-3 min-w-0">
-                            <div className="w-10 h-10 bg-blue-500/10 text-blue-400 rounded-xl flex items-center justify-center border border-blue-500/20 shrink-0">
-                                <ShieldCheck size={20} />
-                            </div>
-                            <div className="min-w-0">
-                                <h2 className="text-sm sm:text-base font-bold text-white leading-snug">
-                                    Central Meta Developer App (Option A)
-                                </h2>
-                                <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
-                                    Shared platform Meta App status for WhatsApp Embedded Signup, Facebook Lead Ads &amp; Instagram. Secrets remain server-side only.
-                                </p>
-                            </div>
-                        </div>
-                        <span className={`self-start sm:self-center inline-flex items-center h-6 px-2.5 rounded-full text-[11px] font-bold border shrink-0 ${
-                            metaStatus?.readyForEmbeddedSignup && metaStatus?.readyForLeadAdsAndInstagram
-                                ? 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30'
-                                : 'text-amber-300 bg-amber-500/10 border-amber-500/30'
-                        }`}>
-                            {metaStatus?.readyForEmbeddedSignup && metaStatus?.readyForLeadAdsAndInstagram
-                                ? 'Central App Ready'
-                                : 'Awaiting Env Credentials'}
-                        </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
-                        {[
-                            { label: 'META_APP_ID (Backend)', ok: Boolean(metaStatus?.metaAppIdConfigured) },
-                            { label: 'META_APP_SECRET (Backend)', ok: Boolean(metaStatus?.metaAppSecretConfigured) },
-                            { label: 'META_WEBHOOK_VERIFY_TOKEN', ok: Boolean(metaStatus?.metaWebhookVerifyTokenConfigured) },
-                            { label: 'META_EMBEDDED_SIGNUP_CONFIG_ID', ok: Boolean(metaStatus?.metaEmbeddedSignupConfigIdConfigured) },
-                            { label: 'VITE_META_APP_ID (Frontend)', ok: isMetaAppConfigured() },
-                            { label: 'VITE_META_EMBEDDED_SIGNUP_CONFIG_ID', ok: isMetaEmbeddedSignupConfigured() },
-                        ].map((item) => (
-                            <div
-                                key={item.label}
-                                className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#16181D] border border-[#2D333B]"
-                            >
-                                <span className="font-mono text-[11px] text-slate-300 truncate">{item.label}</span>
-                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                                    item.ok
-                                        ? 'bg-emerald-500/15 text-emerald-300'
-                                        : 'bg-amber-500/15 text-amber-300'
-                                }`}>
-                                    {item.ok ? 'Configured' : 'Missing'}
-                                </span>
-                            </div>
-                        ))}
-                    </div>
-
-                    {metaStatus?.webhookCallbackUrl && (
-                        <div className="p-3 rounded-xl bg-[#16181D] border border-[#2D333B] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div className="min-w-0">
-                                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
-                                    Central Meta Webhook Callback URL (Graph {metaStatus.metaGraphApiVersion})
-                                </span>
-                                <span className="text-xs font-mono text-indigo-300 break-all">
-                                    {metaStatus.webhookCallbackUrl}
-                                </span>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    navigator.clipboard?.writeText(metaStatus.webhookCallbackUrl);
-                                    toast.success('Central Meta Webhook URL copied.');
-                                }}
-                                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1C1F26] border border-[#2D333B] hover:border-[#8B5CF6] text-xs font-bold text-slate-200 shrink-0"
-                            >
-                                <Copy size={12} />
-                                <span>Copy URL</span>
-                            </button>
-                        </div>
-                    )}
                 </motion.div>
                 )}
             </div>
