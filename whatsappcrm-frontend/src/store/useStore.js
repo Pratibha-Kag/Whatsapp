@@ -22,6 +22,7 @@ import {
     mockMetaAdsByCustomer,
 } from '../mock/mockData'
 import { DEFAULT_BRANDING, applyBrandingCssVars } from '../lib/brandingUtils'
+import { normalizeLeadSourcesAndHandoff } from '../lib/leadSourceUtils'
 import { normalizePhoneToE164, detectDuplicateLead } from '../lib/crmUtils'
 import api, { apiRequest, clearAccessToken, isApiAuthEnabled } from '../services/api'
 import { disconnectSocketClient } from '../services/socket'
@@ -2231,45 +2232,11 @@ const useAppStore = create((set, get) => {
                 ? `?customerId=${encodeURIComponent(customerId)}`
                 : '';
             const res = await apiRequest(`/lead-sources${query}`);
-            const apiItems = Array.isArray(res?.data) ? res.data.map((s) => ({
-                ...s,
-                id: s.sourceKey || s.id,
-                config: {},
-                hasCredentials: Boolean(s.hasCredentials),
-                lastSync: s.lastSyncAt ? new Date(s.lastSyncAt).toLocaleString() : 'Never',
-            })) : [];
-            const byId = new Map(apiItems.map((s) => [s.id, s]));
-            const baseSkeletons = mockLeadSources
-                .filter((s) => s.id !== 'website_forms')
-                .map((src) => {
-                    const remote = byId.get(src.id);
-                    if (remote) {
-                        return {
-                            ...src,
-                            ...remote,
-                            name: remote.name && !remote.name.includes('_') ? remote.name : src.name,
-                            config: {},
-                            fieldMapping: remote.fieldMapping || src.fieldMapping,
-                        };
-                    }
-                    return {
-                        ...src,
-                        connected: false,
-                        enabled: false,
-                        receivedCount: 0,
-                        lastSync: 'Never',
-                        lastTestStatus: 'Not configured',
-                        hasCredentials: false,
-                        config: {},
-                        fieldMapping: { ...src.fieldMapping },
-                    };
-                });
-            apiItems.forEach((remote) => {
-                if (!baseSkeletons.some((s) => s.id === remote.id)) {
-                    baseSkeletons.push(remote);
-                }
-            });
-            const items = baseSkeletons;
+            const { items, hydratedAutomationConfig } = normalizeLeadSourcesAndHandoff(
+                Array.isArray(res?.data) ? res.data : [],
+                mockLeadSources,
+                mockLeadAutomationConfig
+            );
             const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId || 'default';
             set((state) => ({
                 leadSources: items,
@@ -2277,6 +2244,7 @@ const useAppStore = create((set, get) => {
                     ...state.leadSourcesByCustomer,
                     [resolvedTenant]: items,
                 },
+                leadAutomationConfig: hydratedAutomationConfig,
             }));
             return items;
         },

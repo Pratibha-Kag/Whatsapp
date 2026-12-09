@@ -23,6 +23,7 @@ import { FaFacebook, FaGoogle } from 'react-icons/fa';
 import { Link } from 'react-router-dom';
 import useAppStore, { getRolePath, normalizeRoleKey } from '../../store/useStore';
 import { apiRequest, isApiAuthEnabled } from '../../services/api';
+import { filterVisibleLeadSources } from '../../lib/leadSourceUtils';
 import { toast } from '../ui/Toast';
 import DuplicateReviewModal from './DuplicateReviewModal';
 
@@ -118,8 +119,8 @@ const LeadSourceHub = ({
                 : customers[0]?.id || 'cust-001';
 
     const [activeSourceId, setActiveSourceId] = useState(initialSourceId);
-    // Website & Landing Forms excluded from visible sources (outside current client-approved scope)
-    const visibleSources = leadSources.filter((s) => s.id !== 'website_forms');
+    // Exclude out-of-scope website_forms and internal automation_handoff config record from visible source cards
+    const visibleSources = filterVisibleLeadSources(leadSources);
     const activeSource = visibleSources.find((s) => s.id === activeSourceId) || visibleSources[0];
 
     const [configDraft, setConfigDraft] = useState(activeSource?.config || {});
@@ -1091,7 +1092,10 @@ const LeadSourceHub = ({
                                     aria-checked={Boolean(leadAutomationConfig?.enabled)}
                                     aria-label="Toggle new-lead automation trigger"
                                     onClick={() => {
-                                        updateLeadAutomationConfig({ enabled: !leadAutomationConfig?.enabled });
+                                        updateLeadAutomationConfig(
+                                            { enabled: !leadAutomationConfig?.enabled },
+                                            targetCustomerId
+                                        );
                                         toast.success('New-lead automation handoff setting updated.');
                                     }}
                                     className={`w-11 h-6 rounded-full transition-colors relative shrink-0 mt-0.5 ${
@@ -1114,7 +1118,12 @@ const LeadSourceHub = ({
                                     <select
                                         aria-label="Automation trigger rule"
                                         value={leadAutomationConfig?.triggerEvent || 'On New Lead Arrival'}
-                                        onChange={(e) => updateLeadAutomationConfig({ triggerEvent: e.target.value })}
+                                        onChange={(e) =>
+                                            updateLeadAutomationConfig(
+                                                { triggerEvent: e.target.value },
+                                                targetCustomerId
+                                            )
+                                        }
                                         className="w-full min-h-[38px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-1.5 text-xs text-white"
                                     >
                                         <option value="On New Lead Arrival">On New Lead Arrival</option>
@@ -1129,7 +1138,12 @@ const LeadSourceHub = ({
                                     <select
                                         aria-label="Automation default assignee"
                                         value={leadAutomationConfig?.defaultAssigneeId || ''}
-                                        onChange={(e) => updateLeadAutomationConfig({ defaultAssigneeId: e.target.value })}
+                                        onChange={(e) =>
+                                            updateLeadAutomationConfig(
+                                                { defaultAssigneeId: e.target.value },
+                                                targetCustomerId
+                                            )
+                                        }
                                         className="w-full min-h-[38px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-1.5 text-xs text-white"
                                     >
                                         <option value="">Unassigned Queue</option>
