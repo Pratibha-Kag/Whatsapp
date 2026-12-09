@@ -15,7 +15,10 @@ import {
     EyeOff,
     Sparkles,
     Building2,
+    ShieldCheck,
+    Copy,
 } from 'lucide-react';
+import { isMetaAppConfigured, isMetaEmbeddedSignupConfigured } from '../lib/metaSdk';
 import useAppStore, { normalizeRoleKey } from '../store/useStore';
 import api, { isApiAuthEnabled } from '../services/api';
 import { toast } from '../components/ui/Toast';
@@ -41,6 +44,9 @@ const Settings = () => {
         updateUserProfile,
     } = useAppStore();
 
+    const [metaStatus, setMetaStatus] = useState(null);
+    const [metaStatusLoading, setMetaStatusLoading] = useState(false);
+
     useEffect(() => {
         if (isApiAuthEnabled()) {
             fetchBranding().catch(() => {});
@@ -49,6 +55,23 @@ const Settings = () => {
 
     const normalizedRole = normalizeRoleKey(role);
     const isSuperAdmin = normalizedRole === 'SUPER_ADMIN';
+
+    useEffect(() => {
+        if (!isSuperAdmin || !isApiAuthEnabled()) return;
+        let cancelled = false;
+        setMetaStatusLoading(true);
+        api.get('/settings/meta-status')
+            .then((res) => {
+                if (!cancelled) setMetaStatus(res?.data?.data || res?.data || null);
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (!cancelled) setMetaStatusLoading(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [isSuperAdmin]);
     const isCustomerAdmin = ['ADMIN', 'CUSTOMER_ADMIN'].includes(normalizedRole);
     const canView = ['SUPER_ADMIN', 'ADMIN', 'CUSTOMER_ADMIN', 'AGENT', 'CUSTOMER_SUPPORT', 'SUPPORT'].includes(normalizedRole);
     const logoInputRef = useRef(null);
@@ -748,6 +771,119 @@ const Settings = () => {
                         </div>
                     </div>
                 </motion.div>
+                )}
+
+                {isSuperAdmin && (
+                    <motion.div
+                        initial={{ opacity: 0, y: 14 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: 0.16 }}
+                        className="lg:col-span-2 bg-[#1C1F26] border border-[#2D333B] rounded-2xl p-5 sm:p-6 space-y-4 shadow-sm"
+                    >
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2D333B] pb-4">
+                            <div className="flex items-center gap-3">
+                                <div className="h-10 w-10 rounded-xl bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-400 shrink-0">
+                                    <ShieldCheck size={20} />
+                                </div>
+                                <div>
+                                    <h2 className="text-base font-bold text-white">
+                                        Central Meta Developer App (Option A)
+                                    </h2>
+                                    <p className="text-xs text-slate-400">
+                                        Platform-wide configuration status for WhatsApp Embedded Signup, Facebook Lead Ads &amp; Instagram. Secrets are managed server-side and never exposed to Customer Admins.
+                                    </p>
+                                </div>
+                            </div>
+                            <span
+                                className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border ${
+                                    metaStatus?.readyForEmbeddedSignup && metaStatus?.readyForLeadAdsAndWebhooks && isMetaEmbeddedSignupConfigured()
+                                        ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                                        : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                                }`}
+                            >
+                                {metaStatusLoading
+                                    ? 'Checking...'
+                                    : metaStatus?.readyForEmbeddedSignup && metaStatus?.readyForLeadAdsAndWebhooks && isMetaEmbeddedSignupConfigured()
+                                        ? 'Ready for Customers'
+                                        : 'Awaiting Env Credentials'}
+                            </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div className="p-4 rounded-xl bg-[#111318] border border-[#2D333B] space-y-2.5">
+                                <h3 className="text-xs font-black uppercase tracking-wider text-slate-300">
+                                    Backend Server Environment
+                                </h3>
+                                {[
+                                    ['META_APP_ID', metaStatus?.configured?.META_APP_ID],
+                                    ['META_APP_SECRET', metaStatus?.configured?.META_APP_SECRET],
+                                    ['META_WEBHOOK_VERIFY_TOKEN', metaStatus?.configured?.META_WEBHOOK_VERIFY_TOKEN],
+                                    ['META_EMBEDDED_SIGNUP_CONFIG_ID', metaStatus?.configured?.META_EMBEDDED_SIGNUP_CONFIG_ID],
+                                    ['META_OAUTH_REDIRECT_URI', metaStatus?.configured?.META_OAUTH_REDIRECT_URI],
+                                ].map(([key, isSet]) => (
+                                    <div key={key} className="flex items-center justify-between text-xs">
+                                        <span className="font-mono text-slate-300">{key}</span>
+                                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${isSet ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
+                                            {isSet ? 'Configured' : 'Not Set'}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+
+                            <div className="p-4 rounded-xl bg-[#111318] border border-[#2D333B] space-y-3">
+                                <h3 className="text-xs font-black uppercase tracking-wider text-slate-300">
+                                    Frontend Public SDK &amp; Webhook
+                                </h3>
+                                <div className="space-y-2 text-xs">
+                                    <div className="flex items-center justify-between">
+                                        <span className="font-mono text-slate-300">VITE_META_APP_ID</span>
+                                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${isMetaAppConfigured() ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
+                                            {isMetaAppConfigured() ? 'Configured' : 'Not Set'}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-between">
+                                        <span className="font-mono text-slate-300">VITE_META_EMBEDDED_SIGNUP_CONFIG_ID</span>
+                                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${isMetaEmbeddedSignupConfigured() ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
+                                            {isMetaEmbeddedSignupConfigured() ? 'Configured' : 'Not Set'}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-between">
+                                        <span className="font-mono text-slate-300">Graph API Version</span>
+                                        <span className="font-mono text-indigo-300">
+                                            {metaStatus?.graphApiVersion || import.meta.env.VITE_META_GRAPH_API_VERSION || 'v21.0'}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                {metaStatus?.webhookCallbackUrl && (
+                                    <div className="pt-2 border-t border-[#2D333B] space-y-1">
+                                        <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                                            Central Meta Webhook Callback URL
+                                        </label>
+                                        <div className="flex items-center gap-2">
+                                            <input
+                                                type="text"
+                                                readOnly
+                                                value={metaStatus.webhookCallbackUrl}
+                                                className="flex-1 min-h-[36px] bg-[#16181D] border border-[#2D333B] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-indigo-300"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    navigator.clipboard?.writeText(metaStatus.webhookCallbackUrl);
+                                                    toast.success('Central Meta Webhook URL copied.');
+                                                }}
+                                                className="min-h-[36px] px-2.5 rounded-lg bg-[#16181D] border border-[#2D333B] hover:border-[#8B5CF6] text-xs font-bold text-slate-200 flex items-center gap-1 shrink-0"
+                                            >
+                                                <Copy size={12} />
+                                                <span>Copy</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </motion.div>
                 )}
             </div>
 
