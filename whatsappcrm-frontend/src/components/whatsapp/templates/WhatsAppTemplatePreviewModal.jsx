@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, CheckCircle2, AlertCircle, Clock, Copy, Edit, Send, Sparkles, Globe, Tag } from 'lucide-react';
 import WhatsAppTemplatePreview from './WhatsAppTemplatePreview';
 import useWhatsAppTemplateStore from '../../../store/useWhatsAppTemplateStore';
+import { isApiAuthEnabled } from '../../../services/api';
 import { toast } from '../../ui/Toast';
 
 const WhatsAppTemplatePreviewModal = () => {
@@ -159,8 +160,8 @@ const WhatsAppTemplatePreviewModal = () => {
 
                     {/* Footer Actions */}
                     <div className="p-4 border-t border-[#2D333B] bg-[#16181D] flex flex-wrap items-center justify-between gap-3">
-                        {/* Demo Approval Controls for In Review Templates */}
-                        {tpl.status === 'Pending' ? (
+                        {/* Demo Approval Controls for In Review Templates (hidden in live API mode) */}
+                        {tpl.status === 'Pending' && !isApiAuthEnabled() ? (
                             <div className="flex items-center gap-2">
                                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
                                     <Sparkles size={12} className="text-amber-400" /> Demo Reviewer:

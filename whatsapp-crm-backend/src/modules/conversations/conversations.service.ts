@@ -315,7 +315,7 @@ export class ConversationsService {
       }
     }
 
-    return prisma.conversation.update({
+    const updated = await prisma.conversation.update({
       where: { id },
       data: {
         ...(dto.assignedTo !== undefined ? { assignedTo: dto.assignedTo } : {}),
@@ -325,6 +325,28 @@ export class ConversationsService {
         ...(dto.unreadCount !== undefined ? { unreadCount: dto.unreadCount } : {}),
       },
     });
+
+    if (dto.notes !== undefined && dto.notes !== null && dto.notes.trim()) {
+      await prisma.message
+        .create({
+          data: {
+            customerId: existing.customerId,
+            conversationId: existing.id,
+            senderUserId: actor.userId,
+            senderType: 'Agent',
+            messageType: 'note',
+            body: dto.notes.trim(),
+            status: 'sent',
+            isInternalNote: true,
+          },
+        })
+        .catch(() => {});
+    }
+
+    return {
+      ...updated,
+      ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+    };
   }
 
   async listMessages(

@@ -557,21 +557,34 @@ const CustomerWallet = () => {
                                     Auto-Recharge &amp; Mandate
                                 </h3>
                             </div>
-                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-500/10 px-2.5 py-0.5 rounded-md border border-emerald-500/20 whitespace-nowrap shrink-0">
-                                Mandate Active
+                            <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-md border whitespace-nowrap shrink-0 ${
+                                customer.autoRechargeEnabled
+                                    ? 'text-emerald-700 bg-emerald-500/10 border-emerald-500/20'
+                                    : 'text-slate-600 bg-slate-500/10 border-slate-500/20'
+                            }`}>
+                                {customer.autoRechargeEnabled ? 'Auto-Recharge Active' : 'Auto-Recharge Off'}
                             </span>
                         </div>
                         <div className="grid grid-cols-2 gap-2.5 text-xs text-[#486581]">
                             <div className="min-w-0">
                                 <span className="text-[10px] uppercase font-bold block">Trigger Below:</span>
-                                <span className="font-bold text-[#182B36] block mt-0.5">$50.00</span>
+                                <span className="font-bold text-[#182B36] block mt-0.5">
+                                    {formatCurrency(customer.autoRechargeThreshold ?? 100)}
+                                </span>
                             </div>
                             <div className="min-w-0">
                                 <span className="text-[10px] uppercase font-bold block">Top-up Amount:</span>
-                                <span className="font-bold text-[#182B36] block mt-0.5">$250.00</span>
+                                <span className="font-bold text-[#182B36] block mt-0.5">
+                                    {formatCurrency(customer.autoRechargeAmount ?? 250)}
+                                </span>
                             </div>
                             <div className="col-span-2 pt-2 border-t border-sky-100 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px]">
-                                <span>Monthly Spend Cap: <strong className="text-[#182B36] whitespace-nowrap">$1,500.00</strong></span>
+                                <span>
+                                    Monthly Spend Cap:{' '}
+                                    <strong className="text-[#182B36] whitespace-nowrap">
+                                        {formatCurrency(customer.monthlySpendCap ?? 1500)}
+                                    </strong>
+                                </span>
                                 <span className="text-[#0085F5] font-semibold whitespace-nowrap">UPI / Card Mandate</span>
                             </div>
                         </div>

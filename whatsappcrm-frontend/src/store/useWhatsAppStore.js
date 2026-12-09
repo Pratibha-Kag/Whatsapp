@@ -500,7 +500,19 @@ const useWhatsAppStore = create((set, get) => ({
         });
     },
 
-    updateConversationNotes: (convId, notes = '') => {
+    updateConversationNotes: async (convId, notes = '') => {
+        if (isApiAuthEnabled()) {
+            await apiRequest(`/conversations/${convId}`, {
+                method: 'PATCH',
+                body: { notes },
+            });
+            set((state) => ({
+                conversations: state.conversations.map((c) =>
+                    c.id === convId ? { ...c, notes } : c
+                ),
+            }));
+            return;
+        }
         set((state) => {
             const nextConversations = state.conversations.map((c) =>
                 c.id === convId ? { ...c, notes } : c
@@ -889,8 +901,9 @@ const useWhatsAppStore = create((set, get) => ({
         });
     },
 
-    // Demo Helper: Cycle Status on Message Click (for easy interactive reviewer testing)
+    // Demo Helper: Cycle Status on Message Click (disabled in live API mode)
     cycleMessageStatus: (convId, messageId) => {
+        if (isApiAuthEnabled()) return;
         const msg = get().messagesStore[convId]?.find((m) => m.id === messageId);
         if (!msg || msg.sender_type !== 'Agent') return;
 

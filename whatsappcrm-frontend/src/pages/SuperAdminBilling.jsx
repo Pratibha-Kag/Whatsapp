@@ -242,15 +242,25 @@ const SuperAdminBilling = () => {
         }
     };
 
-    const handleResetPricing = () => {
-        resetMessagePricing();
+    const handleResetPricing = async () => {
         const defaults = {};
+        const numericDefaults = {};
         Object.keys(mockMessagePricing).forEach((cat) => {
             defaults[cat] = String(mockMessagePricing[cat].unitPrice);
+            numericDefaults[cat] = Number(mockMessagePricing[cat].unitPrice);
         });
-        setPricingDraft(defaults);
-        setPricingError('');
-        toast.success('Message category pricing reset to defaults.');
+        try {
+            if (isApiAuthEnabled() && typeof updateMessagePricing === 'function') {
+                await updateMessagePricing(numericDefaults);
+            } else {
+                resetMessagePricing();
+            }
+            setPricingDraft(defaults);
+            setPricingError('');
+            toast.success('Message category pricing reset to defaults.');
+        } catch (err) {
+            toast.error(err?.message || 'Failed to reset pricing defaults.');
+        }
     };
 
     const kpis = [

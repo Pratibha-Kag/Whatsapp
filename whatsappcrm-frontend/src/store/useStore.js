@@ -2708,12 +2708,74 @@ const useAppStore = create((set, get) => {
             });
         },
 
-        updateLeadAutomationConfig: (updates) => {
+        syncGoogleSheetsNow: async (customerId = null) => {
+            if (!isApiAuthEnabled()) return { syncedRows: 0, importedLeads: 0 };
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                : '';
+            const res = await apiRequest(`/lead-sources/google-sheets/sync${query}`, { method: 'POST' });
+            await get().fetchLeadSources(resolvedTenant).catch(() => {});
+            return res?.data || { syncedRows: 0, importedLeads: 0 };
+        },
+
+        getGoogleSheetsOAuthUrl: async (customerId = null) => {
+            if (!isApiAuthEnabled()) return null;
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                : '';
+            const res = await apiRequest(`/lead-sources/google-sheets/oauth/url${query}`);
+            return res?.data?.url || null;
+        },
+
+        fetchGoogleSpreadsheets: async (customerId = null) => {
+            if (!isApiAuthEnabled()) return [];
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                : '';
+            const res = await apiRequest(`/lead-sources/google-sheets/spreadsheets${query}`);
+            return Array.isArray(res?.data) ? res.data : [];
+        },
+
+        fetchGoogleSpreadsheetTabs: async (spreadsheetId, tab = '', customerId = null) => {
+            if (!isApiAuthEnabled() || !spreadsheetId) return { tabs: [], headers: [] };
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            const params = new URLSearchParams();
+            if (tab) params.set('tab', tab);
+            if (resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform') {
+                params.set('customerId', resolvedTenant);
+            }
+            const qs = params.toString() ? `?${params.toString()}` : '';
+            const res = await apiRequest(
+                `/lead-sources/google-sheets/spreadsheets/${encodeURIComponent(spreadsheetId)}/tabs${qs}`
+            );
+            return res?.data || { tabs: [], headers: [] };
+        },
+
+        updateLeadAutomationConfig: async (updates, customerId = null) => {
+            let nextConfig;
             set((state) => {
-                const next = { ...state.leadAutomationConfig, ...updates };
-                localStorage.setItem('demo_lead_automation', JSON.stringify(next));
-                return { leadAutomationConfig: next };
+                nextConfig = { ...state.leadAutomationConfig, ...updates };
+                localStorage.setItem('demo_lead_automation', JSON.stringify(nextConfig));
+                return { leadAutomationConfig: nextConfig };
             });
+            if (isApiAuthEnabled()) {
+                const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+                const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                    ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                    : '';
+                await apiRequest(`/lead-sources/automation_handoff${query}`, {
+                    method: 'PUT',
+                    body: {
+                        name: 'Lead Automation Handoff',
+                        enabled: Boolean(nextConfig?.enabled),
+                        connected: true,
+                        metadata: nextConfig,
+                    },
+                }).catch(() => {});
+            }
         },
 
         // Phase 06: External Software Integrations

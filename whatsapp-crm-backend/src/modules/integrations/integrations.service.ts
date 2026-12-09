@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { ACTIVE_ROLES, type ActiveRole } from '../../common/constants/roles';
@@ -18,6 +19,7 @@ export const upsertLeadSourceDtoSchema = z
     enabled: z.boolean().optional(),
     credentials: z.record(z.string(), z.unknown()).optional(),
     fieldMapping: z.record(z.string(), z.unknown()).nullable().optional(),
+    metadata: z.record(z.string(), z.unknown()).nullable().optional(),
   })
   .strict();
 
@@ -175,6 +177,9 @@ export class IntegrationsService {
         ...(dto.fieldMapping !== undefined
           ? { fieldMapping: dto.fieldMapping as Prisma.InputJsonValue }
           : {}),
+        ...(dto.metadata !== undefined
+          ? { metadata: dto.metadata as Prisma.InputJsonValue }
+          : {}),
       },
       create: {
         customerId,
@@ -185,6 +190,9 @@ export class IntegrationsService {
         ...(encryptedCreds !== undefined ? { credentialsEncrypted: encryptedCreds } : {}),
         ...(dto.fieldMapping !== undefined
           ? { fieldMapping: dto.fieldMapping as Prisma.InputJsonValue }
+          : {}),
+        ...(dto.metadata !== undefined
+          ? { metadata: dto.metadata as Prisma.InputJsonValue }
           : {}),
       },
       select: {
@@ -517,6 +525,344 @@ export class IntegrationsService {
     });
   }
 
+  private getGoogleStateSecret(): string {
+    return this.env.ENCRYPTION_KEY || this.env.JWT_ACCESS_SECRET || 'dev-google-oauth-state-secret';
+  }
+
+  private signGoogleOAuthState(payload: { customerId: string; userId: string }): string {
+    const body = Buffer.from(
+      JSON.stringify({ ...payload, exp: Date.now() + 15 * 60 * 1000 }),
+      'utf8'
+    ).toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', this.getGoogleStateSecret())
+      .update(body)
+      .digest('base64url');
+    return `${body}.${sig}`;
+  }
+
+  private verifyGoogleOAuthState(state: string): { customerId: string; userId: string } {
+    const parts = String(state || '').split('.');
+    if (parts.length !== 2) {
+      throw new BadRequestError('Invalid Google OAuth state parameter');
+    }
+    const [body, sig] = parts;
+    if (!body || !sig) {
+      throw new BadRequestError('Invalid Google OAuth state parameter');
+    }
+    const expectedSig = crypto
+      .createHmac('sha256', this.getGoogleStateSecret())
+      .update(body)
+      .digest('base64url');
+    const sigBuf = Buffer.from(sig, 'utf8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+      throw new BadRequestError('Google OAuth state signature mismatch');
+    }
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as {
+      customerId?: string;
+      userId?: string;
+      exp?: number;
+    };
+    if (!parsed.customerId || !parsed.exp || parsed.exp < Date.now()) {
+      throw new BadRequestError('Google OAuth state expired or invalid');
+    }
+    return { customerId: parsed.customerId, userId: parsed.userId || '' };
+  }
+
+  private requireGoogleOAuthConfig() {
+    const clientId = this.env.GOOGLE_CLIENT_ID;
+    const clientSecret = this.env.GOOGLE_CLIENT_SECRET;
+    const redirectUri =
+      this.env.GOOGLE_REDIRECT_URI ||
+      `${this.env.APP_PUBLIC_URL.replace(/\/+$/, '')}${this.env.API_PREFIX}/lead-sources/google-sheets/oauth/callback`;
+    if (!clientId || !clientSecret) {
+      throw new BadRequestError(
+        'Google OAuth credentials (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET) are not configured on the server.'
+      );
+    }
+    return { clientId, clientSecret, redirectUri };
+  }
+
+  getGoogleSheetsOAuthUrl(actor: IntegrationActorContext) {
+    const customerId = this.requireCustomerId(actor);
+    const { clientId, redirectUri } = this.requireGoogleOAuthConfig();
+    const state = this.signGoogleOAuthState({ customerId, userId: actor.userId });
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      access_type: 'offline',
+      prompt: 'consent',
+      scope: [
+        'https://www.googleapis.com/auth/spreadsheets.readonly',
+        'https://www.googleapis.com/auth/drive.readonly',
+        'https://www.googleapis.com/auth/userinfo.email',
+      ].join(' '),
+      state,
+    });
+    return { url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}` };
+  }
+
+  async handleGoogleSheetsOAuthCallback(code: string, state: string) {
+    const prisma = this.getPrisma();
+    const { customerId } = this.verifyGoogleOAuthState(state);
+    const { clientId, clientSecret, redirectUri } = this.requireGoogleOAuthConfig();
+
+    const tokenRes = await this.fetchImpl('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      }).toString(),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const tokenData = (await tokenRes.json().catch(() => ({}))) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+      error_description?: string;
+    };
+    if (!tokenRes.ok || !tokenData.access_token) {
+      throw new BadRequestError(
+        tokenData.error_description || `Google OAuth token exchange failed (${tokenRes.status})`
+      );
+    }
+
+    let googleEmail: string | null = null;
+    try {
+      const userRes = await this.fetchImpl('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (userRes.ok) {
+        const userJson = (await userRes.json().catch(() => ({}))) as { email?: string };
+        googleEmail = userJson.email || null;
+      }
+    } catch {
+      googleEmail = null;
+    }
+
+    const existing = await prisma.leadSource.findUnique({
+      where: { customerId_sourceKey: { customerId, sourceKey: 'google_sheets' } },
+    });
+    const prevCreds = this.decryptSourceCredentials(existing?.credentialsEncrypted);
+    const prevMeta =
+      existing?.metadata && typeof existing.metadata === 'object'
+        ? (existing.metadata as Record<string, unknown>)
+        : {};
+    const expiresAt = tokenData.expires_in
+      ? new Date(Date.now() + tokenData.expires_in * 1000)
+      : null;
+
+    const mergedCreds = {
+      ...prevCreds,
+      authMode: 'oauth',
+      accessToken: tokenData.access_token,
+      ...(tokenData.refresh_token ? { refreshToken: tokenData.refresh_token } : {}),
+      ...(expiresAt ? { expiresAt: expiresAt.toISOString() } : {}),
+      ...(googleEmail ? { googleEmail } : {}),
+    };
+    const encryptedCreds = {
+      encrypted: encryptSecret(JSON.stringify(mergedCreds), this.env),
+    } as Prisma.InputJsonValue;
+
+    await prisma.leadSource.upsert({
+      where: { customerId_sourceKey: { customerId, sourceKey: 'google_sheets' } },
+      update: {
+        connected: true,
+        enabled: true,
+        tokenExpiresAt: expiresAt,
+        credentialsEncrypted: encryptedCreds,
+        metadata: {
+          ...prevMeta,
+          authMode: 'oauth',
+          googleEmail,
+        } as Prisma.InputJsonValue,
+        lastTestStatus: 'Success',
+      },
+      create: {
+        customerId,
+        sourceKey: 'google_sheets',
+        name: 'Google Sheets',
+        connected: true,
+        enabled: true,
+        tokenExpiresAt: expiresAt,
+        credentialsEncrypted: encryptedCreds,
+        metadata: {
+          authMode: 'oauth',
+          googleEmail,
+        } as Prisma.InputJsonValue,
+        lastTestStatus: 'Success',
+      },
+    });
+
+    return { customerId, googleEmail };
+  }
+
+  private async resolveGoogleSheetsAuthHeaders(source: {
+    id: string;
+    credentialsEncrypted: unknown;
+    tokenExpiresAt?: Date | null;
+    metadata?: unknown;
+  }): Promise<{ headers: Record<string, string>; apiKey?: string }> {
+    const prisma = this.getPrisma();
+    const creds = this.decryptSourceCredentials(source.credentialsEncrypted);
+    let accessToken = creds.accessToken ? String(creds.accessToken) : '';
+    const refreshToken = creds.refreshToken ? String(creds.refreshToken) : '';
+    const expiresAtMs = creds.expiresAt
+      ? new Date(String(creds.expiresAt)).getTime()
+      : source.tokenExpiresAt
+      ? new Date(source.tokenExpiresAt).getTime()
+      : 0;
+
+    if (refreshToken && (!accessToken || (expiresAtMs > 0 && expiresAtMs - Date.now() < 120_000))) {
+      const { clientId, clientSecret } = this.requireGoogleOAuthConfig();
+      const res = await this.fetchImpl('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          refresh_token: refreshToken,
+          grant_type: 'refresh_token',
+        }).toString(),
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        access_token?: string;
+        expires_in?: number;
+        error_description?: string;
+      };
+      if (!res.ok || !data.access_token) {
+        throw new BadRequestError(
+          data.error_description || 'Google OAuth refresh token failed; please reconnect Google Sheets'
+        );
+      }
+      accessToken = data.access_token;
+      const nextExpiry = data.expires_in ? new Date(Date.now() + data.expires_in * 1000) : null;
+      const nextCreds = {
+        ...creds,
+        accessToken,
+        ...(nextExpiry ? { expiresAt: nextExpiry.toISOString() } : {}),
+      };
+      await prisma.leadSource.update({
+        where: { id: source.id },
+        data: {
+          tokenExpiresAt: nextExpiry,
+          credentialsEncrypted: {
+            encrypted: encryptSecret(JSON.stringify(nextCreds), this.env),
+          } as Prisma.InputJsonValue,
+        },
+      });
+    }
+
+    if (accessToken) {
+      return { headers: { Authorization: `Bearer ${accessToken}` } };
+    }
+
+    const apiKey = String(creds.apiKey || creds.googleSheetsApiKey || '').trim();
+    if (!apiKey) {
+      throw new BadRequestError(
+        'Google Sheets OAuth or API Key is not configured in this workspace'
+      );
+    }
+    return { headers: {}, apiKey };
+  }
+
+  async listGoogleSpreadsheets(actor: IntegrationActorContext) {
+    const prisma = this.getPrisma();
+    const customerId = this.requireCustomerId(actor);
+    const source = await prisma.leadSource.findUnique({
+      where: { customerId_sourceKey: { customerId, sourceKey: 'google_sheets' } },
+    });
+    if (!source) {
+      throw new NotFoundError('Connect your Google account first');
+    }
+    const auth = await this.resolveGoogleSheetsAuthHeaders(source);
+    if (!auth.headers.Authorization) {
+      throw new BadRequestError('Google OAuth connection is required to browse Drive spreadsheets');
+    }
+    const q = encodeURIComponent("mimeType='application/vnd.google-apps.spreadsheet' and trashed=false");
+    const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime)&orderBy=modifiedTime%20desc&pageSize=50`;
+    const res = await this.fetchImpl(url, {
+      headers: auth.headers,
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      files?: Array<{ id: string; name: string; modifiedTime?: string }>;
+      error?: { message?: string };
+    };
+    if (!res.ok) {
+      throw new BadRequestError(data.error?.message || `Google Drive API error (${res.status})`);
+    }
+    return data.files || [];
+  }
+
+  async listGoogleSpreadsheetTabs(
+    spreadsheetId: string,
+    tabName: string | undefined,
+    actor: IntegrationActorContext
+  ) {
+    const prisma = this.getPrisma();
+    const customerId = this.requireCustomerId(actor);
+    const source = await prisma.leadSource.findUnique({
+      where: { customerId_sourceKey: { customerId, sourceKey: 'google_sheets' } },
+    });
+    if (!source) {
+      throw new NotFoundError('Google Sheets is not configured for this workspace');
+    }
+    const auth = await this.resolveGoogleSheetsAuthHeaders(source);
+    const keySuffix = auth.apiKey ? `&key=${encodeURIComponent(auth.apiKey)}` : '';
+    const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId
+    )}?fields=properties.title,sheets.properties${keySuffix}`;
+    const metaRes = await this.fetchImpl(metaUrl, {
+      headers: auth.headers,
+      signal: AbortSignal.timeout(15000),
+    });
+    const metaData = (await metaRes.json().catch(() => ({}))) as {
+      properties?: { title?: string };
+      sheets?: Array<{
+        properties?: { sheetId?: number; title?: string; gridProperties?: { rowCount?: number } };
+      }>;
+      error?: { message?: string };
+    };
+    if (!metaRes.ok) {
+      throw new BadRequestError(metaData.error?.message || `Google Sheets API error (${metaRes.status})`);
+    }
+    const tabs = (metaData.sheets || []).map((s) => ({
+      sheetId: s.properties?.sheetId ?? 0,
+      title: s.properties?.title || 'Sheet1',
+      rowCount: s.properties?.gridProperties?.rowCount ?? 0,
+    }));
+    const targetTab = tabName || tabs[0]?.title || 'Sheet1';
+    const headerRange = encodeURIComponent(`${targetTab}!A1:Z1`);
+    const headerKeySuffix = auth.apiKey ? `?key=${encodeURIComponent(auth.apiKey)}` : '';
+    const headerRes = await this.fetchImpl(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}/values/${headerRange}${headerKeySuffix}`,
+      { headers: auth.headers, signal: AbortSignal.timeout(10000) }
+    );
+    const headerData = (await headerRes.json().catch(() => ({}))) as { values?: string[][] };
+    const headers = Array.isArray(headerData.values?.[0])
+      ? headerData.values[0].map((h) => String(h).trim()).filter(Boolean)
+      : [];
+
+    return {
+      title: metaData.properties?.title || spreadsheetId,
+      tabs,
+      selectedTab: targetTab,
+      headers,
+    };
+  }
+
   async syncGoogleSheets(actor: IntegrationActorContext) {
     const prisma = this.getPrisma();
     const customerId = this.requireCustomerId(actor);
@@ -534,51 +880,95 @@ export class IntegrationsService {
       : {}) as Record<string, string>;
     const spreadsheetId = mapping.spreadsheetId || mapping._spreadsheetId || creds.spreadsheetId;
     const sheetName = mapping.sheetName || mapping._sheetName || creds.sheetName || 'Sheet1';
-    const apiKey = creds.apiKey || creds.googleSheetsApiKey;
 
-    if (!apiKey) {
-      throw new BadRequestError(
-        'Google Sheets API Key is not configured in this workspace (save it in Lead Sources -> Google Sheets)'
-      );
-    }
     if (!spreadsheetId) {
       throw new BadRequestError('Spreadsheet ID is not configured in Google Sheets mapping');
     }
 
-    const range = encodeURIComponent(`${sheetName}!A1:Z500`);
-    const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
-      spreadsheetId
-    )}/values/${range}?key=${encodeURIComponent(apiKey)}`;
-
-    const res = await this.fetchImpl(url, { signal: AbortSignal.timeout(15000) });
-    const data = (await res.json().catch(() => ({}))) as {
-      values?: string[][];
-      error?: { message?: string };
-    };
-
-    if (!res.ok) {
-      throw new BadRequestError(
-        data?.error?.message || `Google Sheets API error (${res.status})`
-      );
+    let auth: { headers: Record<string, string>; apiKey?: string };
+    try {
+      auth = await this.resolveGoogleSheetsAuthHeaders(source);
+    } catch (err) {
+      await prisma.leadSource
+        .update({ where: { id: source.id }, data: { lastTestStatus: 'AuthError' } })
+        .catch(() => {});
+      throw err;
     }
 
-    const rows = Array.isArray(data.values) ? data.values : [];
-    if (rows.length < 2) {
+    const CHUNK_SIZE = 500;
+    const MAX_ROWS = 10000;
+    let startRow = 1;
+    let headerRow: string[] = [];
+    const dataRows: string[][] = [];
+
+    while (startRow <= MAX_ROWS) {
+      const endRow = startRow + CHUNK_SIZE - 1;
+      const range = encodeURIComponent(`${sheetName}!A${startRow}:Z${endRow}`);
+      const keySuffix = auth.apiKey ? `?key=${encodeURIComponent(auth.apiKey)}` : '';
+      const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}/values/${range}${keySuffix}`;
+
+      const res = await this.fetchImpl(url, {
+        headers: auth.headers,
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        values?: string[][];
+        error?: { message?: string };
+      };
+
+      if (!res.ok) {
+        const msg = data?.error?.message || `Google Sheets API error (${res.status})`;
+        await prisma.leadSource
+          .update({ where: { id: source.id }, data: { lastTestStatus: `HTTP_${res.status}` } })
+          .catch(() => {});
+        throw new BadRequestError(msg);
+      }
+
+      const chunk = Array.isArray(data.values) ? data.values : [];
+      if (chunk.length === 0) break;
+
+      if (startRow === 1) {
+        headerRow = chunk[0] ?? [];
+        dataRows.push(...chunk.slice(1));
+      } else {
+        dataRows.push(...chunk);
+      }
+
+      if (chunk.length < CHUNK_SIZE) break;
+      startRow += CHUNK_SIZE;
+    }
+
+    if (headerRow.length === 0 || dataRows.length === 0) {
+      await prisma.leadSource
+        .update({
+          where: { id: source.id },
+          data: { lastSyncAt: new Date(), lastTestStatus: 'Success' },
+        })
+        .catch(() => {});
       return { syncedRows: 0, importedLeads: 0 };
     }
 
-    const headerRow = rows[0] ?? [];
     const headers = headerRow.map((h) => String(h).trim().toLowerCase());
-    const findCol = (candidates: string[]) =>
-      headers.findIndex((h) => candidates.some((c) => h.includes(c)));
+    const findMappedCol = (targetField: string, fallbackCandidates: string[]) => {
+      const explicitCol = Object.entries(mapping).find(
+        ([k, v]) => !k.startsWith('_') && k !== 'spreadsheetId' && k !== 'sheetName' && v === targetField
+      )?.[0];
+      if (explicitCol) {
+        const idx = headers.indexOf(explicitCol.trim().toLowerCase());
+        if (idx >= 0) return idx;
+      }
+      return headers.findIndex((h) => fallbackCandidates.some((c) => h.includes(c)));
+    };
 
-    const nameIdx = findCol(['name', 'full_name', 'customer']);
-    const phoneIdx = findCol(['phone', 'mobile', 'whatsapp']);
-    const emailIdx = findCol(['email', 'mail']);
-    const countryIdx = findCol(['country', 'region']);
+    const nameIdx = findMappedCol('name', ['name', 'full_name', 'customer']);
+    const phoneIdx = findMappedCol('phone', ['phone', 'mobile', 'whatsapp']);
+    const emailIdx = findMappedCol('email', ['email', 'mail']);
+    const countryIdx = findMappedCol('country', ['country', 'region']);
 
     let importedLeads = 0;
-    for (const row of rows.slice(1)) {
+    for (const row of dataRows) {
       const rawPhone = phoneIdx >= 0 ? String(row[phoneIdx] || '').trim() : '';
       const phone = normalizePhoneE164(rawPhone);
       if (!phone) continue;
@@ -594,7 +984,7 @@ export class IntegrationsService {
           ? String(row[countryIdx]).trim()
           : null;
 
-      const res = await upsertSharedLeadSafe(
+      const upsertRes = await upsertSharedLeadSafe(
         prisma,
         {
           customerId,
@@ -611,18 +1001,18 @@ export class IntegrationsService {
         'merge_preserve'
       );
 
-      if (res.leadCreated) {
+      if (upsertRes.leadCreated) {
         importedLeads += 1;
-        realtimeEmitter.emitToSharedLeadAdmins('lead:created', res.lead);
+        realtimeEmitter.emitToSharedLeadAdmins('lead:created', upsertRes.lead);
         if (this.automationsService) {
           await this.automationsService
             .fireEventTrigger({
               customerId,
               eventType: 'lead.created',
-              recipientName: res.lead.name,
-              recipientPhone: res.lead.phone,
-              duplicateKey: `lead.created:${res.lead.id}`,
-              variables: { name: res.lead.name, source: 'Google Sheets' },
+              recipientName: upsertRes.lead.name,
+              recipientPhone: upsertRes.lead.phone,
+              duplicateKey: `lead.created:${upsertRes.lead.id}`,
+              variables: { name: upsertRes.lead.name, source: 'Google Sheets' },
             })
             .catch(() => {});
         }
@@ -639,9 +1029,44 @@ export class IntegrationsService {
     });
 
     return {
-      syncedRows: rows.length - 1,
+      syncedRows: dataRows.length,
       importedLeads,
     };
+  }
+
+  async runScheduledGoogleSheetsSync(): Promise<{ tenantsProcessed: number; totalImported: number }> {
+    const prisma = this.getPrisma();
+    const sources = await prisma.leadSource.findMany({
+      where: { sourceKey: 'google_sheets', enabled: true, connected: true },
+    });
+
+    let tenantsProcessed = 0;
+    let totalImported = 0;
+    const now = Date.now();
+
+    for (const src of sources) {
+      const meta =
+        src.metadata && typeof src.metadata === 'object'
+          ? (src.metadata as { syncIntervalMinutes?: number })
+          : {};
+      const intervalMs = Math.max(5, Number(meta.syncIntervalMinutes) || 15) * 60 * 1000;
+      if (src.lastSyncAt && now - new Date(src.lastSyncAt).getTime() < intervalMs) {
+        continue;
+      }
+      try {
+        const res = await this.syncGoogleSheets({
+          userId: 'system-scheduler',
+          role: ACTIVE_ROLES.CUSTOMER_ADMIN,
+          tenantCustomerId: src.customerId,
+        });
+        tenantsProcessed += 1;
+        totalImported += res.importedLeads;
+      } catch {
+        // Error already recorded to LeadSource.lastTestStatus; continue isolating other tenants
+      }
+    }
+
+    return { tenantsProcessed, totalImported };
   }
 
   async testLeadSourceConnection(sourceKey: string, actor: IntegrationActorContext) {
@@ -681,26 +1106,30 @@ export class IntegrationsService {
     }
 
     if (sourceKey === 'google_sheets') {
-      const apiKey = String(creds.apiKey || creds.googleSheetsApiKey || '').trim();
       const spreadsheetId = String(creds.spreadsheetId || mapping._spreadsheetId || '').trim();
       const sheetName = String(creds.sheetName || mapping._sheetName || 'Sheet1').trim();
-      if (!apiKey || !spreadsheetId) {
+      if (!spreadsheetId) {
         await prisma.leadSource.update({
           where: { id: source.id },
-          data: { lastTestStatus: 'MissingCredentials' },
+          data: { lastTestStatus: 'MissingSpreadsheet' },
         });
         return {
           ok: false,
           sourceKey,
-          status: 'MissingCredentials',
-          message: 'Save both Google Sheets API Key and Spreadsheet ID first.',
+          status: 'MissingSpreadsheet',
+          message: 'Select or enter a Google Spreadsheet ID first.',
         };
       }
+      const auth = await this.resolveGoogleSheetsAuthHeaders(source);
       const range = encodeURIComponent(`${sheetName}!A1:Z2`);
+      const keySuffix = auth.apiKey ? `?key=${encodeURIComponent(auth.apiKey)}` : '';
       const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
         spreadsheetId
-      )}/values/${range}?key=${encodeURIComponent(apiKey)}`;
-      const response = await this.fetchImpl(url, { signal: AbortSignal.timeout(10000) });
+      )}/values/${range}${keySuffix}`;
+      const response = await this.fetchImpl(url, {
+        headers: auth.headers,
+        signal: AbortSignal.timeout(10000),
+      });
       const ok = response.ok;
       const status = ok ? 'Success' : `HTTP_${response.status}`;
       await prisma.leadSource.update({
@@ -713,7 +1142,7 @@ export class IntegrationsService {
         status,
         message: ok
           ? `Verified access to spreadsheet tab "${sheetName}".`
-          : `Google Sheets API check failed (${response.status}). Ensure the sheet is shared/accessible via API key.`,
+          : `Google Sheets API check failed (${response.status}).`,
       };
     }
 

@@ -464,4 +464,54 @@ export class CampaignsService {
     }
     return triggered;
   }
+
+  async retryFailedRecipients(
+    id: string,
+    recipientId: string | undefined,
+    actor: CampaignActorContext
+  ) {
+    const prisma = this.getPrisma();
+    const existing = await prisma.campaign.findFirst({
+      where: {
+        id,
+        deletedAt: null,
+        ...(actor.role !== ACTIVE_ROLES.SUPER_ADMIN && actor.tenantCustomerId
+          ? { customerId: actor.tenantCustomerId }
+          : {}),
+      },
+      select: { id: true, customerId: true },
+    });
+    if (!existing) {
+      throw new NotFoundError('Campaign not found');
+    }
+
+    const updatedRecipients = await prisma.campaignRecipient.updateMany({
+      where: {
+        campaignId: existing.id,
+        customerId: existing.customerId,
+        status: 'Failed',
+        ...(recipientId ? { id: recipientId } : {}),
+      },
+      data: {
+        status: 'Pending',
+        errorReason: null,
+      },
+    });
+
+    if (updatedRecipients.count > 0) {
+      await prisma.campaign.update({
+        where: { id: existing.id },
+        data: { status: 'Running' },
+      });
+      await enqueueCampaignJob({
+        customerId: existing.customerId,
+        campaignId: existing.id,
+      }).catch(() => {});
+    }
+
+    return {
+      campaignId: existing.id,
+      retriedCount: updatedRecipients.count,
+    };
+  }
 }

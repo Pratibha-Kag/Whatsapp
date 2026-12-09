@@ -22,6 +22,7 @@ export const updateConversationDtoSchema = z
   .object({
     assignedTo: z.string().uuid().nullable().optional(),
     tags: z.array(z.string().trim().max(40)).max(20).optional(),
+    notes: z.string().trim().max(4000).nullable().optional(),
     optedOut: z.boolean().optional(),
     aiPaused: z.boolean().optional(),
     unreadCount: z.coerce.number().int().min(0).max(10000).optional(),

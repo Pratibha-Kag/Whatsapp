@@ -35,6 +35,7 @@ export function createCampaignsRouter(options: CreateCampaignsRouterOptions = {}
   router.post('/:id/pause', asyncHandler(controller.pause));
   router.post('/:id/resume', asyncHandler(controller.resume));
   router.post('/:id/cancel', asyncHandler(controller.cancel));
+  router.post('/:id/retry-failed', asyncHandler(controller.retryFailed));
 
   return router;
 }

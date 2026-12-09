@@ -81,6 +81,15 @@ export class CampaignsController {
     sendSuccess(res, updated);
   };
 
+  retryFailed = async (req: Request, res: Response): Promise<void> => {
+    const actor = getCampaignActor(req);
+    const { id } = campaignIdParamsSchema.parse(req.params);
+    const recipientId =
+      typeof req.body?.recipientId === 'string' ? req.body.recipientId : undefined;
+    const result = await this.campaignsService.retryFailedRecipients(id, recipientId, actor);
+    sendSuccess(res, result);
+  };
+
   listAudiences = async (req: Request, res: Response): Promise<void> => {
     const actor = getCampaignActor(req);
     const groups = await this.campaignsService.listAudiences(actor);

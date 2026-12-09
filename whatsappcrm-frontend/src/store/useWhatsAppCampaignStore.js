@@ -461,7 +461,17 @@ const useWhatsAppCampaignStore = create((set, get) => ({
     },
 
     // In-place retry of failed recipient without duplicate records
-    retryFailedRecipient: (campaignId, recipientPhone) => {
+    retryFailedRecipient: async (campaignId, recipientPhone) => {
+        if (isApiAuthEnabled()) {
+            const targetCamp = get().campaigns.find((c) => c.id === campaignId);
+            const targetRec = targetCamp?.recipients?.find((r) => r.phone === recipientPhone && r.status === 'Failed');
+            await apiRequest(`/campaigns/${campaignId}/retry-failed`, {
+                method: 'POST',
+                body: targetRec?.id ? { recipientId: targetRec.id } : {},
+            });
+            await get().fetchCampaigns().catch(() => {});
+            return;
+        }
         const campaigns = get().campaigns;
         const targetCamp = campaigns.find(c => c.id === campaignId);
         if (!targetCamp) return;
@@ -539,7 +549,15 @@ const useWhatsAppCampaignStore = create((set, get) => ({
         }, 1200);
     },
 
-    retryAllFailedRecipients: (campaignId) => {
+    retryAllFailedRecipients: async (campaignId) => {
+        if (isApiAuthEnabled()) {
+            await apiRequest(`/campaigns/${campaignId}/retry-failed`, {
+                method: 'POST',
+                body: {},
+            });
+            await get().fetchCampaigns().catch(() => {});
+            return;
+        }
         const campaign = get().campaigns.find(c => c.id === campaignId);
         if (!campaign) return;
 

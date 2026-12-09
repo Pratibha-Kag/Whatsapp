@@ -44,6 +44,27 @@ export function createLeadSourcesRouter(options: CreateIntegrationsRouterOptions
   const env = options.env ?? getEnv();
   const service = options.integrationsService ?? new IntegrationsService(getPrismaClient, env);
   const router = Router();
+
+  // Google OAuth callback is a browser redirect authenticated by HMAC-signed state
+  router.get('/google-sheets/oauth/callback', asyncHandler(async (req, res) => {
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    if (!code || !state) {
+      res.status(400).json({ error: 'Missing Google OAuth code or state' });
+      return;
+    }
+    const result = await service.handleGoogleSheetsOAuthCallback(code, state);
+    if (req.accepts('json') && !req.accepts('html')) {
+      sendSuccess(res, result);
+      return;
+    }
+    const redirectBase =
+      env.GOOGLE_OAUTH_SUCCESS_REDIRECT_URL ||
+      `${env.CORS_ORIGINS[0]?.replace(/\/+$/, '') || 'http://localhost:5173'}/admin/lead-sources`;
+    const sep = redirectBase.includes('?') ? '&' : '?';
+    res.redirect(`${redirectBase}${sep}googleSheets=connected`);
+  }));
+
   router.use(
     createAuthenticateJwt(env),
     requireDashboardTiers(DASHBOARD_TIERS.SUPER_ADMIN, DASHBOARD_TIERS.CUSTOMER_ADMIN),
@@ -52,6 +73,17 @@ export function createLeadSourcesRouter(options: CreateIntegrationsRouterOptions
 
   router.get('/', asyncHandler(async (req, res) => {
     sendSuccess(res, await service.listLeadSources(getActor(req)));
+  }));
+  router.get('/google-sheets/oauth/url', asyncHandler(async (req, res) => {
+    sendSuccess(res, service.getGoogleSheetsOAuthUrl(getActor(req)));
+  }));
+  router.get('/google-sheets/spreadsheets', asyncHandler(async (req, res) => {
+    sendSuccess(res, await service.listGoogleSpreadsheets(getActor(req)));
+  }));
+  router.get('/google-sheets/spreadsheets/:spreadsheetId/tabs', asyncHandler(async (req, res) => {
+    const spreadsheetId = String(req.params.spreadsheetId || '').trim();
+    const tab = typeof req.query.tab === 'string' ? req.query.tab : undefined;
+    sendSuccess(res, await service.listGoogleSpreadsheetTabs(spreadsheetId, tab, getActor(req)));
   }));
   router.post('/google-sheets/sync', asyncHandler(async (req, res) => {
     sendSuccess(res, await service.syncGoogleSheets(getActor(req)));

@@ -97,6 +97,10 @@ const LeadSourceHub = ({
         addCrmLead,
         mergeDuplicateLead,
         updateLeadAutomationConfig,
+        getGoogleSheetsOAuthUrl,
+        fetchGoogleSpreadsheets,
+        fetchGoogleSpreadsheetTabs,
+        syncGoogleSheetsNow,
     } = useAppStore();
 
     const apiMode = isApiAuthEnabled();
@@ -129,6 +133,11 @@ const LeadSourceHub = ({
     });
     const [mappingDraft, setMappingDraft] = useState(activeSource?.fieldMapping || {});
     const [testingId, setTestingId] = useState(null);
+    const [gsSpreadsheets, setGsSpreadsheets] = useState([]);
+    const [gsTabs, setGsTabs] = useState([]);
+    const [gsSyncInterval, setGsSyncInterval] = useState(15);
+    const [gsLoading, setGsLoading] = useState(false);
+    const [showGsApiFallback, setShowGsApiFallback] = useState(false);
 
     // Simulated Incoming Lead Form
     const [targetCustomerId, setTargetCustomerId] = useState(defaultCustomerId);
@@ -615,56 +624,205 @@ const LeadSourceHub = ({
                                 </div>
 
                                 {activeSource.id === 'google_sheets' && (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-                                        <div className="space-y-1 min-w-0 sm:col-span-2">
-                                            <label htmlFor="cred-gs-apikey" className="text-[10px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
-                                                <KeyRound size={11} />
-                                                <span>Google Sheets API Key</span>
-                                            </label>
-                                            <input
-                                                id="cred-gs-apikey"
-                                                type="password"
-                                                value={credentialsDraft.apiKey}
-                                                onChange={(e) =>
-                                                    setCredentialsDraft((prev) => ({ ...prev, apiKey: e.target.value }))
-                                                }
-                                                placeholder={
-                                                    activeSource.hasCredentials
-                                                        ? '•••••••• (encrypted in DB — enter new key to rotate)'
-                                                        : 'AIzaSy...'
-                                                }
-                                                className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
-                                            />
+                                    <div className="space-y-4">
+                                        <div className="p-3.5 rounded-xl bg-[#111318] border border-[#2D333B] flex flex-wrap items-center justify-between gap-3">
+                                            <div>
+                                                <p className="text-xs font-bold text-white">
+                                                    {activeSource.metadata?.googleEmail
+                                                        ? `Connected Google Account: ${activeSource.metadata.googleEmail}`
+                                                        : 'Connect Google Account (OAuth 2.0)'}
+                                                </p>
+                                                <p className="text-[11px] text-slate-400 mt-0.5">
+                                                    Auto-syncs spreadsheets beyond 500 rows via BullMQ background scheduler.
+                                                </p>
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={async () => {
+                                                        try {
+                                                            const url = await getGoogleSheetsOAuthUrl(targetCustomerId);
+                                                            if (url) window.location.href = url;
+                                                        } catch (err) {
+                                                            toast.error(err?.message || 'Google OAuth not configured on server.');
+                                                        }
+                                                    }}
+                                                    className="px-3.5 py-2 rounded-xl bg-[#1877F2] hover:bg-[#166FE5] text-xs font-bold text-white"
+                                                >
+                                                    {activeSource.metadata?.googleEmail ? 'Reconnect Google' : 'Connect Google Account'}
+                                                </button>
+                                                {activeSource.metadata?.googleEmail && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={gsLoading}
+                                                        onClick={async () => {
+                                                            setGsLoading(true);
+                                                            try {
+                                                                const files = await fetchGoogleSpreadsheets(targetCustomerId);
+                                                                setGsSpreadsheets(files);
+                                                                toast.success(`Loaded ${files.length} spreadsheet(s).`);
+                                                            } catch (err) {
+                                                                toast.error(err?.message || 'Failed to load Drive spreadsheets.');
+                                                            } finally {
+                                                                setGsLoading(false);
+                                                            }
+                                                        }}
+                                                        className="px-3 py-2 rounded-xl bg-[#1C1F26] border border-[#2D333B] hover:border-emerald-500 text-xs font-bold text-emerald-300"
+                                                    >
+                                                        {gsLoading ? 'Loading...' : 'Load Spreadsheets'}
+                                                    </button>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    disabled={gsLoading}
+                                                    onClick={async () => {
+                                                        setGsLoading(true);
+                                                        try {
+                                                            const res = await syncGoogleSheetsNow(targetCustomerId);
+                                                            toast.success(`Synced ${res.syncedRows} row(s), imported ${res.importedLeads} new lead(s).`);
+                                                        } catch (err) {
+                                                            toast.error(err?.message || 'Google Sheets sync failed.');
+                                                        } finally {
+                                                            setGsLoading(false);
+                                                        }
+                                                    }}
+                                                    className="px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 hover:bg-emerald-500/25 text-xs font-bold text-emerald-300"
+                                                >
+                                                    Sync Now
+                                                </button>
+                                            </div>
                                         </div>
-                                        <div className="space-y-1 min-w-0">
-                                            <label htmlFor="cred-gs-sheetid" className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
-                                                Spreadsheet ID
-                                            </label>
-                                            <input
-                                                id="cred-gs-sheetid"
-                                                type="text"
-                                                value={credentialsDraft.spreadsheetId}
-                                                onChange={(e) =>
-                                                    setCredentialsDraft((prev) => ({ ...prev, spreadsheetId: e.target.value }))
-                                                }
-                                                placeholder="1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74Og..."
-                                                className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
-                                            />
+
+                                        {gsSpreadsheets.length > 0 && (
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                <div>
+                                                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1">
+                                                        Select Spreadsheet
+                                                    </label>
+                                                    <select
+                                                        value={credentialsDraft.spreadsheetId}
+                                                        onChange={async (e) => {
+                                                            const id = e.target.value;
+                                                            setCredentialsDraft((prev) => ({ ...prev, spreadsheetId: id }));
+                                                            if (id) {
+                                                                try {
+                                                                    const meta = await fetchGoogleSpreadsheetTabs(id, '', targetCustomerId);
+                                                                    setGsTabs(meta.tabs || []);
+                                                                    if (meta.selectedTab) {
+                                                                        setCredentialsDraft((prev) => ({ ...prev, sheetName: meta.selectedTab }));
+                                                                    }
+                                                                } catch (err) {
+                                                                    toast.error(err?.message || 'Failed to load worksheet tabs.');
+                                                                }
+                                                            }
+                                                        }}
+                                                        className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-2 text-xs text-white"
+                                                    >
+                                                        <option value="">-- Choose Spreadsheet --</option>
+                                                        {gsSpreadsheets.map((f) => (
+                                                            <option key={f.id} value={f.id}>{f.name}</option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+                                                <div>
+                                                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-1">
+                                                        Worksheet Tab
+                                                    </label>
+                                                    <select
+                                                        value={credentialsDraft.sheetName}
+                                                        onChange={(e) => setCredentialsDraft((prev) => ({ ...prev, sheetName: e.target.value }))}
+                                                        className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-2 text-xs text-white"
+                                                    >
+                                                        {gsTabs.length > 0 ? (
+                                                            gsTabs.map((t) => (
+                                                                <option key={t.sheetId} value={t.title}>{t.title}</option>
+                                                            ))
+                                                        ) : (
+                                                            <option value={credentialsDraft.sheetName || 'Sheet1'}>{credentialsDraft.sheetName || 'Sheet1'}</option>
+                                                        )}
+                                                    </select>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+                                            <div className="space-y-1 min-w-0">
+                                                <label htmlFor="cred-gs-sheetid" className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                                                    Spreadsheet ID
+                                                </label>
+                                                <input
+                                                    id="cred-gs-sheetid"
+                                                    type="text"
+                                                    value={credentialsDraft.spreadsheetId}
+                                                    onChange={(e) =>
+                                                        setCredentialsDraft((prev) => ({ ...prev, spreadsheetId: e.target.value }))
+                                                    }
+                                                    placeholder="1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74Og..."
+                                                    className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
+                                                />
+                                            </div>
+                                            <div className="space-y-1 min-w-0">
+                                                <label htmlFor="cred-gs-tab" className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                                                    Worksheet Tab Name
+                                                </label>
+                                                <input
+                                                    id="cred-gs-tab"
+                                                    type="text"
+                                                    value={credentialsDraft.sheetName}
+                                                    onChange={(e) =>
+                                                        setCredentialsDraft((prev) => ({ ...prev, sheetName: e.target.value }))
+                                                    }
+                                                    placeholder="Sheet1"
+                                                    className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#8B5CF6]"
+                                                />
+                                            </div>
+                                            <div className="space-y-1 min-w-0">
+                                                <label htmlFor="cred-gs-interval" className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                                                    Auto-Sync Interval
+                                                </label>
+                                                <select
+                                                    id="cred-gs-interval"
+                                                    value={gsSyncInterval}
+                                                    onChange={(e) => setGsSyncInterval(Number(e.target.value))}
+                                                    className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-2 text-xs text-white"
+                                                >
+                                                    <option value={5}>Every 5 minutes</option>
+                                                    <option value={15}>Every 15 minutes</option>
+                                                    <option value={60}>Every 60 minutes</option>
+                                                </select>
+                                            </div>
                                         </div>
-                                        <div className="space-y-1 min-w-0">
-                                            <label htmlFor="cred-gs-tab" className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
-                                                Worksheet Tab Name
-                                            </label>
-                                            <input
-                                                id="cred-gs-tab"
-                                                type="text"
-                                                value={credentialsDraft.sheetName}
-                                                onChange={(e) =>
-                                                    setCredentialsDraft((prev) => ({ ...prev, sheetName: e.target.value }))
-                                                }
-                                                placeholder="Sheet1"
-                                                className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-semibold text-white focus:outline-none focus:border-[#8B5CF6]"
-                                            />
+
+                                        <div>
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowGsApiFallback((p) => !p)}
+                                                className="text-[11px] font-bold text-indigo-400 hover:text-indigo-300"
+                                            >
+                                                {showGsApiFallback ? 'Hide Public Sheet API Key Fallback ▲' : 'Use Public Sheet API Key Fallback ▼'}
+                                            </button>
+                                            {showGsApiFallback && (
+                                                <div className="mt-2 space-y-1">
+                                                    <label htmlFor="cred-gs-apikey" className="text-[10px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
+                                                        <KeyRound size={11} />
+                                                        <span>Google Sheets API Key (Public Sheets Only)</span>
+                                                    </label>
+                                                    <input
+                                                        id="cred-gs-apikey"
+                                                        type="password"
+                                                        value={credentialsDraft.apiKey}
+                                                        onChange={(e) =>
+                                                            setCredentialsDraft((prev) => ({ ...prev, apiKey: e.target.value }))
+                                                        }
+                                                        placeholder={
+                                                            activeSource.hasCredentials
+                                                                ? '•••••••• (encrypted in DB — enter new key to rotate)'
+                                                                : 'AIzaSy...'
+                                                        }
+                                                        className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
+                                                    />
+                                                </div>
+                                            )}
                                         </div>
                                     </div>
                                 )}

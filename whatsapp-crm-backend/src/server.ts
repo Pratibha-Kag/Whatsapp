@@ -325,6 +325,9 @@ registerQueueHandlers({
   onMetaLeadGenJob: async (data) => {
     await processMetaLeadGenJob(data);
   },
+  onSheetsSyncJob: async () => {
+    await integrationsService.runScheduledGoogleSheetsSync();
+  },
 });
 
 const app = createApp({

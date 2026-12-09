@@ -36,12 +36,14 @@ export interface QueueHandlers {
   onCampaignJob?: (data: CampaignDispatchJobData) => Promise<void>;
   onAutomationJob?: (data: AutomationRunJobData) => Promise<void>;
   onMetaLeadGenJob?: (data: MetaLeadGenJobData) => Promise<void>;
+  onSheetsSyncJob?: () => Promise<void>;
 }
 
 let messageQueue: Queue<OutboundMessageJobData> | null = null;
 let campaignQueue: Queue<CampaignDispatchJobData> | null = null;
 let automationQueue: Queue<AutomationRunJobData> | null = null;
 let leadIngestQueue: Queue<MetaLeadGenJobData> | null = null;
+let sheetsSyncQueue: Queue<Record<string, unknown>> | null = null;
 const activeWorkers: Worker[] = [];
 let registeredHandlers: QueueHandlers = {};
 let queueLogger: Logger | null = null;
@@ -152,6 +154,16 @@ export async function initQueuesAndWorkers(env: AppEnv, logger: Logger): Promise
     },
   });
 
+  sheetsSyncQueue = new Queue<Record<string, unknown>>('sheets-sync', {
+    connection: queueConn,
+    defaultJobOptions: {
+      attempts: 3,
+      backoff: { type: 'exponential', delay: 5000 },
+      removeOnComplete: { count: 50 },
+      removeOnFail: { count: 200 },
+    },
+  });
+
   const msgWorker = new Worker<OutboundMessageJobData>(
     'message-outbound',
     async (job: Job<OutboundMessageJobData>) => {
@@ -200,18 +212,38 @@ export async function initQueuesAndWorkers(env: AppEnv, logger: Logger): Promise
     { connection: workerConn }
   );
 
+  const sheetsSyncWorker = new Worker<Record<string, unknown>>(
+    'sheets-sync',
+    async (job: Job<Record<string, unknown>>) => {
+      if (registeredHandlers.onSheetsSyncJob) {
+        await registeredHandlers.onSheetsSyncJob();
+      } else {
+        logger.debug({ jobId: job.id }, 'Processed sheets-sync tick (no handler registered)');
+      }
+    },
+    { connection: workerConn }
+  );
+
   attachWorkerLifecycleLogging(msgWorker, 'message-outbound', logger);
   attachWorkerLifecycleLogging(campWorker, 'campaign-dispatch', logger);
   attachWorkerLifecycleLogging(autoWorker, 'automation-runner', logger);
   attachWorkerLifecycleLogging(leadIngestWorker, 'lead-ingest', logger);
-  activeWorkers.push(msgWorker, campWorker, autoWorker, leadIngestWorker);
+  attachWorkerLifecycleLogging(sheetsSyncWorker, 'sheets-sync', logger);
+  activeWorkers.push(msgWorker, campWorker, autoWorker, leadIngestWorker, sheetsSyncWorker);
 
   await Promise.all([
     msgWorker.waitUntilReady(),
     campWorker.waitUntilReady(),
     autoWorker.waitUntilReady(),
     leadIngestWorker.waitUntilReady(),
+    sheetsSyncWorker.waitUntilReady(),
   ]);
+
+  await sheetsSyncQueue.upsertJobScheduler(
+    'scheduled-sheets-sync',
+    { every: 5 * 60 * 1000 },
+    { name: 'scheduled-sheets-sync', data: {} }
+  );
 
   logger.info('Redis verified and BullMQ queues/workers ready');
   return true;
@@ -302,11 +334,13 @@ export async function shutdownQueues(): Promise<void> {
     campaignQueue?.close(),
     automationQueue?.close(),
     leadIngestQueue?.close(),
+    sheetsSyncQueue?.close(),
   ]);
   activeWorkers.length = 0;
   messageQueue = null;
   campaignQueue = null;
   automationQueue = null;
   leadIngestQueue = null;
+  sheetsSyncQueue = null;
   queueLogger = null;
 }

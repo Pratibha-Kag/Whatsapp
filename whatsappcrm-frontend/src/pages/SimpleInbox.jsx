@@ -981,9 +981,11 @@ const SimpleInbox = () => {
                                                                         {/* Delivery Status Indicator for Agent Messages */}
                                                                         {isAgent && (
                                                                             <div
-                                                                                className="flex items-center gap-1 cursor-pointer select-none"
-                                                                                onClick={() => cycleMessageStatus(selectedConv.id, msg.id)}
-                                                                                title={`Delivery Status: ${msg.status || 'sent'}. Click to cycle status.`}
+                                                                                className={`flex items-center gap-1 select-none ${isApiAuthEnabled() ? '' : 'cursor-pointer'}`}
+                                                                                onClick={() => {
+                                                                                    if (!isApiAuthEnabled()) cycleMessageStatus(selectedConv.id, msg.id);
+                                                                                }}
+                                                                                title={isApiAuthEnabled() ? `Delivery Status: ${msg.status || 'sent'}` : `Delivery Status: ${msg.status || 'sent'}. Click to cycle status.`}
                                                                             >
                                                                                 {msg.status === 'read' && (
                                                                                     <div className="flex items-center text-cyan-300 font-bold" title="Read by customer">
