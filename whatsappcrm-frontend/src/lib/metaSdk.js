@@ -1,0 +1,145 @@
+const META_APP_ID = import.meta.env.VITE_META_APP_ID || '';
+const META_EMBEDDED_SIGNUP_CONFIG_ID = import.meta.env.VITE_META_EMBEDDED_SIGNUP_CONFIG_ID || '';
+const META_GRAPH_VERSION = import.meta.env.VITE_META_GRAPH_API_VERSION || 'v21.0';
+
+let sdkPromise = null;
+
+export function isMetaEmbeddedSignupConfigured() {
+    return Boolean(META_APP_ID && META_EMBEDDED_SIGNUP_CONFIG_ID);
+}
+
+export function isMetaAppConfigured() {
+    return Boolean(META_APP_ID);
+}
+
+export function loadMetaSdk() {
+    if (!META_APP_ID) {
+        return Promise.reject(
+            new Error('Central Meta App ID (VITE_META_APP_ID) is not configured yet.')
+        );
+    }
+    if (typeof window === 'undefined') {
+        return Promise.reject(new Error('Meta SDK can only be loaded in a browser.'));
+    }
+    if (window.FB) {
+        window.FB.init({
+            appId: META_APP_ID,
+            autoLogAppEvents: true,
+            xfbml: true,
+            version: META_GRAPH_VERSION,
+        });
+        return Promise.resolve(window.FB);
+    }
+    if (sdkPromise) return sdkPromise;
+
+    sdkPromise = new Promise((resolve, reject) => {
+        window.fbAsyncInit = () => {
+            window.FB.init({
+                appId: META_APP_ID,
+                autoLogAppEvents: true,
+                xfbml: true,
+                version: META_GRAPH_VERSION,
+            });
+            resolve(window.FB);
+        };
+        const existing = document.getElementById('facebook-jssdk');
+        if (existing) return;
+        const js = document.createElement('script');
+        js.id = 'facebook-jssdk';
+        js.src = 'https://connect.facebook.net/en_US/sdk.js';
+        js.async = true;
+        js.defer = true;
+        js.onerror = () => {
+            sdkPromise = null;
+            reject(new Error('Failed to load Meta Facebook SDK script.'));
+        };
+        document.body.appendChild(js);
+    });
+
+    return sdkPromise;
+}
+
+export async function launchWhatsAppEmbeddedSignup() {
+    if (!META_EMBEDDED_SIGNUP_CONFIG_ID) {
+        throw new Error(
+            'Meta Embedded Signup Config ID (VITE_META_EMBEDDED_SIGNUP_CONFIG_ID) is not configured yet.'
+        );
+    }
+    const FB = await loadMetaSdk();
+
+    return new Promise((resolve, reject) => {
+        let sessionInfo = {};
+
+        const onMessage = (event) => {
+            if (!String(event.origin || '').endsWith('facebook.com')) return;
+            try {
+                const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+                if (data?.type === 'WA_EMBEDDED_SIGNUP' && data?.event === 'FINISH') {
+                    sessionInfo = {
+                        wabaId: data?.data?.waba_id || undefined,
+                        phoneNumberId: data?.data?.phone_number_id || undefined,
+                        businessPortfolioId: data?.data?.business_id || undefined,
+                    };
+                }
+            } catch {
+                // Ignore unrelated cross-window messages
+            }
+        };
+
+        window.addEventListener('message', onMessage);
+
+        FB.login(
+            (response) => {
+                window.removeEventListener('message', onMessage);
+                const code = response?.authResponse?.code;
+                if (!code) {
+                    reject(new Error('Meta Embedded Signup was cancelled or did not return an authorization code.'));
+                    return;
+                }
+                resolve({
+                    code,
+                    ...sessionInfo,
+                });
+            },
+            {
+                config_id: META_EMBEDDED_SIGNUP_CONFIG_ID,
+                response_type: 'code',
+                override_default_response_type: true,
+                extras: {
+                    setup: {},
+                    featureType: '',
+                    sessionInfoVersion: '3',
+                },
+            }
+        );
+    });
+}
+
+export async function launchMetaPagesLogin() {
+    const FB = await loadMetaSdk();
+    return new Promise((resolve, reject) => {
+        FB.login(
+            (response) => {
+                const accessToken = response?.authResponse?.accessToken;
+                const code = response?.authResponse?.code;
+                if (!accessToken && !code) {
+                    reject(new Error('Meta Page login was cancelled or did not grant permissions.'));
+                    return;
+                }
+                resolve({ accessToken, code });
+            },
+            {
+                scope: [
+                    'pages_show_list',
+                    'pages_read_engagement',
+                    'leads_retrieval',
+                    'pages_manage_metadata',
+                    'instagram_basic',
+                    'instagram_manage_comments',
+                    'instagram_manage_messages',
+                ].join(','),
+            }
+        );
+    });
+}
+

@@ -1,7 +1,11 @@
 import type { Request, Response } from 'express';
 import { ForbiddenError, UnauthorizedError } from '../../common/errors/AppError';
 import { sendSuccess } from '../../common/responses/apiResponse';
-import { connectWhatsAppDtoSchema, disconnectWhatsAppDtoSchema } from './channels.dto';
+import {
+  connectWhatsAppDtoSchema,
+  disconnectWhatsAppDtoSchema,
+  embeddedSignupWhatsAppDtoSchema,
+} from './channels.dto';
 import type { ChannelsService } from './channels.service';
 
 function requireTenant(req: Request): string {
@@ -32,6 +36,17 @@ export class ChannelsController {
       userAgent: req.get('user-agent') ?? undefined,
     });
     sendSuccess(res, channel);
+  };
+
+  embeddedSignupWhatsApp = async (req: Request, res: Response): Promise<void> => {
+    const customerId = requireTenant(req);
+    const dto = embeddedSignupWhatsAppDtoSchema.parse(req.body);
+    const channel = await this.channelsService.embeddedSignupWhatsApp(customerId, dto, {
+      userId: req.user!.userId,
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent') ?? undefined,
+    });
+    sendSuccess(res, channel, 201);
   };
 
   disconnectWhatsApp = async (req: Request, res: Response): Promise<void> => {

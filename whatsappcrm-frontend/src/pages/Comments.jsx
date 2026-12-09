@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest, isApiAuthEnabled } from '../services/api';
+import useAppStore from '../store/useStore';
 import {
     Instagram,
     MessageCircle,
@@ -79,6 +80,12 @@ const INITIAL_ACTIVITY_LOGS = [
 ];
 
 const Comments = () => {
+    const { leadSources = [] } = useAppStore();
+    const metaAdsSource = leadSources.find((s) => (s.sourceKey || s.id) === 'meta_ads');
+    const connectedIgHandle = metaAdsSource?.metadata?.instagramUsername
+        ? `@${String(metaAdsSource.metadata.instagramUsername).replace(/^@/, '')}`
+        : '@ApexDigitalHQ';
+
     const [rules, setRules] = useState(isApiAuthEnabled() ? [] : DEFAULT_KEYWORD_RULES);
     const [logs, setLogs] = useState(isApiAuthEnabled() ? [] : INITIAL_ACTIVITY_LOGS);
 
@@ -280,7 +287,7 @@ const Comments = () => {
                         */}
                         <span className="inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-black uppercase tracking-wider sm:tracking-widest text-emerald-400 break-words leading-snug">
                             <Instagram size={13} className="shrink-0" />
-                            <span>Connected Account: @ApexDigitalHQ</span>
+                            <span>Connected Account: {connectedIgHandle}</span>
                         </span>
                     </div>
                     <h1 className="text-xl sm:text-[26px] md:text-[28px] font-bold text-white tracking-tight leading-tight break-words">

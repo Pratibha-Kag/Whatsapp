@@ -52,13 +52,64 @@ export function normalizeWhatsAppRecipient(phone: string): string {
   return digits;
 }
 
+export interface MetaLeadGenDetails {
+  id: string;
+  created_time?: string;
+  field_data?: Array<{ name: string; values: string[] }>;
+  ad_id?: string;
+  ad_name?: string;
+  adset_id?: string;
+  adset_name?: string;
+  campaign_id?: string;
+  campaign_name?: string;
+  form_id?: string;
+  platform?: string;
+}
+
+export interface MetaPhoneNumberSummary {
+  id: string;
+  display_phone_number?: string;
+  verified_name?: string;
+  quality_rating?: string;
+  messaging_limit_tier?: string;
+}
+
+export interface MetaPageSummary {
+  id: string;
+  name: string;
+  access_token?: string;
+  instagram_business_account?: {
+    id: string;
+    username?: string;
+  };
+}
+
+export interface MetaLeadFormSummary {
+  id: string;
+  name: string;
+  status?: string;
+  leads_count?: number;
+}
+
+export interface MetaDebugTokenData {
+  app_id?: string;
+  type?: string;
+  is_valid?: boolean;
+  expires_at?: number;
+  user_id?: string;
+  scopes?: string[];
+  granular_scopes?: Array<{ scope: string; target_ids?: string[] }>;
+}
+
 export class MetaGraphClient {
   private readonly apiVersion: string;
+  private readonly env: AppEnv;
 
   constructor(
     env: AppEnv = getEnv(),
     private readonly fetchImpl: typeof fetch = fetch
   ) {
+    this.env = env;
     this.apiVersion = env.META_GRAPH_API_VERSION || 'v21.0';
   }
 
@@ -214,18 +265,246 @@ export class MetaGraphClient {
     return Array.isArray(res.data) ? res.data : [];
   }
 
+  private async requestPublicJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+    const response = await this.fetchImpl(url, {
+      ...init,
+      signal: init.signal ?? AbortSignal.timeout(15000),
+      headers: {
+        'Content-Type': 'application/json',
+        ...(init.headers || {}),
+      },
+    });
+
+    const data = (await response.json().catch(() => ({}))) as {
+      error?: { message?: string; code?: number };
+    } & T;
+
+    if (!response.ok) {
+      throw new MetaGraphError(
+        data?.error?.message || `Meta Graph API error (${response.status})`,
+        response.status,
+        data?.error?.code
+      );
+    }
+
+    return data;
+  }
+
+  private requireAppCredentials(): { appId: string; appSecret: string } {
+    const appId = this.env.META_APP_ID;
+    const appSecret = this.env.META_APP_SECRET;
+    if (!appId || !appSecret) {
+      throw new MetaGraphError(
+        'Central Meta App credentials (META_APP_ID and META_APP_SECRET) are not configured on the server.',
+        503
+      );
+    }
+    return { appId, appSecret };
+  }
+
+  async exchangeOAuthCode(params: {
+    code: string;
+    redirectUri?: string;
+  }): Promise<{ access_token: string; token_type?: string; expires_in?: number }> {
+    const { appId, appSecret } = this.requireAppCredentials();
+    const search = new URLSearchParams({
+      client_id: appId,
+      client_secret: appSecret,
+      code: params.code,
+    });
+    const effectiveRedirect = params.redirectUri || this.env.META_OAUTH_REDIRECT_URI;
+    if (effectiveRedirect) {
+      search.set('redirect_uri', effectiveRedirect);
+    }
+    const res = await this.requestPublicJson<{
+      access_token?: string;
+      token_type?: string;
+      expires_in?: number;
+    }>(this.buildUrl(`/oauth/access_token?${search.toString()}`), { method: 'GET' });
+    if (!res.access_token) {
+      throw new MetaGraphError('Meta OAuth code exchange did not return an access token', 502);
+    }
+    return {
+      access_token: res.access_token,
+      token_type: res.token_type,
+      expires_in: res.expires_in,
+    };
+  }
+
+  async exchangeLongLivedToken(params: {
+    accessToken: string;
+  }): Promise<{ access_token: string; token_type?: string; expires_in?: number }> {
+    const { appId, appSecret } = this.requireAppCredentials();
+    const search = new URLSearchParams({
+      grant_type: 'fb_exchange_token',
+      client_id: appId,
+      client_secret: appSecret,
+      fb_exchange_token: params.accessToken,
+    });
+    const res = await this.requestPublicJson<{
+      access_token?: string;
+      token_type?: string;
+      expires_in?: number;
+    }>(this.buildUrl(`/oauth/access_token?${search.toString()}`), { method: 'GET' });
+    if (!res.access_token) {
+      throw new MetaGraphError('Meta long-lived token exchange did not return an access token', 502);
+    }
+    return {
+      access_token: res.access_token,
+      token_type: res.token_type,
+      expires_in: res.expires_in,
+    };
+  }
+
+  async debugToken(params: { inputToken: string }): Promise<MetaDebugTokenData> {
+    const { appId, appSecret } = this.requireAppCredentials();
+    const search = new URLSearchParams({
+      input_token: params.inputToken,
+      access_token: `${appId}|${appSecret}`,
+    });
+    const res = await this.requestPublicJson<{ data?: MetaDebugTokenData }>(
+      this.buildUrl(`/debug_token?${search.toString()}`),
+      { method: 'GET' }
+    );
+    return res.data || {};
+  }
+
+  async getWabaPhoneNumbers(params: {
+    wabaId: string;
+    accessToken: string;
+  }): Promise<MetaPhoneNumberSummary[]> {
+    const res = await this.requestJson<{ data?: MetaPhoneNumberSummary[] }>(
+      this.buildUrl(
+        `/${params.wabaId}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,messaging_limit_tier`
+      ),
+      params.accessToken,
+      { method: 'GET' }
+    );
+    return Array.isArray(res.data) ? res.data : [];
+  }
+
+  async subscribeWabaWebhook(params: {
+    wabaId: string;
+    accessToken: string;
+  }): Promise<{ success: boolean }> {
+    const res = await this.requestJson<{ success?: boolean }>(
+      this.buildUrl(`/${params.wabaId}/subscribed_apps`),
+      params.accessToken,
+      { method: 'POST' }
+    );
+    return { success: Boolean(res.success ?? true) };
+  }
+
+  async verifyManualPhoneToken(params: {
+    phoneNumberId: string;
+    accessToken: string;
+  }): Promise<MetaPhoneNumberSummary> {
+    return this.requestJson<MetaPhoneNumberSummary>(
+      this.buildUrl(`/${params.phoneNumberId}?fields=id,display_phone_number,verified_name,quality_rating`),
+      params.accessToken,
+      { method: 'GET' }
+    );
+  }
+
+  async listUserPages(params: { accessToken: string }): Promise<MetaPageSummary[]> {
+    const res = await this.requestJson<{ data?: MetaPageSummary[] }>(
+      this.buildUrl('/me/accounts?fields=id,name,access_token,instagram_business_account{id,username}'),
+      params.accessToken,
+      { method: 'GET' }
+    );
+    return Array.isArray(res.data) ? res.data : [];
+  }
+
+  async subscribePageLeadgen(params: {
+    pageId: string;
+    pageAccessToken: string;
+  }): Promise<{ success: boolean }> {
+    const res = await this.requestJson<{ success?: boolean }>(
+      this.buildUrl(`/${params.pageId}/subscribed_apps?subscribed_fields=leadgen`),
+      params.pageAccessToken,
+      { method: 'POST' }
+    );
+    return { success: Boolean(res.success ?? true) };
+  }
+
+  async getPageSubscribedApps(params: {
+    pageId: string;
+    pageAccessToken: string;
+  }): Promise<Array<{ id?: string; name?: string; subscribed_fields?: string[] }>> {
+    const res = await this.requestJson<{
+      data?: Array<{ id?: string; name?: string; subscribed_fields?: string[] }>;
+    }>(this.buildUrl(`/${params.pageId}/subscribed_apps`), params.pageAccessToken, { method: 'GET' });
+    return Array.isArray(res.data) ? res.data : [];
+  }
+
+  async listPageLeadForms(params: {
+    pageId: string;
+    pageAccessToken: string;
+  }): Promise<MetaLeadFormSummary[]> {
+    const res = await this.requestJson<{ data?: MetaLeadFormSummary[] }>(
+      this.buildUrl(`/${params.pageId}/leadgen_forms?fields=id,name,status,leads_count&limit=50`),
+      params.pageAccessToken,
+      { method: 'GET' }
+    );
+    return Array.isArray(res.data) ? res.data : [];
+  }
+
   async fetchMetaLeadGenDetails(params: {
     leadgenId: string;
     accessToken: string;
-  }): Promise<{
-    id: string;
-    created_time?: string;
-    field_data?: Array<{ name: string; values: string[] }>;
-  }> {
-    return this.requestJson(
-      this.buildUrl(`/${params.leadgenId}?fields=id,created_time,field_data,ad_id,form_id`),
-      params.accessToken,
-      { method: 'GET' }
+  }): Promise<MetaLeadGenDetails> {
+    try {
+      return await this.requestJson<MetaLeadGenDetails>(
+        this.buildUrl(
+          `/${params.leadgenId}?fields=id,created_time,field_data,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,platform`
+        ),
+        params.accessToken,
+        { method: 'GET' }
+      );
+    } catch (err) {
+      // Fallback if ads_read / optional campaign fields are not granted yet
+      if (err instanceof MetaGraphError && (err.statusCode === 400 || err.statusCode === 403)) {
+        return this.requestJson<MetaLeadGenDetails>(
+          this.buildUrl(`/${params.leadgenId}?fields=id,created_time,field_data,ad_id,form_id,platform`),
+          params.accessToken,
+          { method: 'GET' }
+        );
+      }
+      throw err;
+    }
+  }
+
+  async replyToInstagramComment(params: {
+    commentId: string;
+    message: string;
+    pageAccessToken: string;
+  }): Promise<{ id?: string }> {
+    return this.requestJson<{ id?: string }>(
+      this.buildUrl(`/${params.commentId}/replies`),
+      params.pageAccessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({ message: params.message }),
+      }
+    );
+  }
+
+  async sendInstagramPrivateReply(params: {
+    igAccountId: string;
+    commentId: string;
+    message: string;
+    pageAccessToken: string;
+  }): Promise<{ recipient_id?: string; message_id?: string }> {
+    return this.requestJson<{ recipient_id?: string; message_id?: string }>(
+      this.buildUrl(`/${params.igAccountId}/messages`),
+      params.pageAccessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          recipient: { comment_id: params.commentId },
+          message: { text: params.message },
+        }),
+      }
     );
   }
 }

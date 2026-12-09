@@ -14,6 +14,8 @@ import {
   createExternalIntegrationDtoSchema,
   createInstagramRuleDtoSchema,
   IntegrationsService,
+  metaConnectPageDtoSchema,
+  metaOAuthPagesDtoSchema,
   updateExternalIntegrationDtoSchema,
   updateInstagramRuleDtoSchema,
   upsertLeadSourceDtoSchema,
@@ -53,6 +55,14 @@ export function createLeadSourcesRouter(options: CreateIntegrationsRouterOptions
   }));
   router.post('/google-sheets/sync', asyncHandler(async (req, res) => {
     sendSuccess(res, await service.syncGoogleSheets(getActor(req)));
+  }));
+  router.post('/meta_ads/oauth-pages', asyncHandler(async (req, res) => {
+    const dto = metaOAuthPagesDtoSchema.parse(req.body);
+    sendSuccess(res, await service.discoverMetaPages(dto, getActor(req)));
+  }));
+  router.post('/meta_ads/connect-page', asyncHandler(async (req, res) => {
+    const dto = metaConnectPageDtoSchema.parse(req.body);
+    sendSuccess(res, await service.connectMetaPage(dto, getActor(req)));
   }));
   router.post('/:sourceKey/test', asyncHandler(async (req, res) => {
     const { sourceKey } = sourceKeyParamsSchema.parse(req.params);

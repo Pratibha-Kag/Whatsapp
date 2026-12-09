@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { ACTIVE_ROLES, type ActiveRole } from '../../common/constants/roles';
 import { BadRequestError, NotFoundError } from '../../common/errors/AppError';
+import { MetaGraphClient } from '../../common/services/metaGraphClient';
 import { decryptSecret, encryptSecret } from '../../common/utils/crypto';
 import { getPrismaClient } from '../../config/database';
 import { getEnv, type AppEnv } from '../../config/env';
@@ -27,6 +28,24 @@ export const upsertMetaAdsDtoSchema = z
     pageName: z.string().trim().max(191).nullable().optional(),
     dailySpendCap: z.coerce.number().min(0).max(100000).nullable().optional(),
     conversionFeedback: z.boolean().optional(),
+  })
+  .strict();
+
+export const metaOAuthPagesDtoSchema = z
+  .object({
+    code: z.string().trim().min(6).max(4096).optional(),
+    accessToken: z.string().trim().min(10).max(4096).optional(),
+    redirectUri: z.string().trim().url().optional(),
+  })
+  .strict()
+  .refine((val) => Boolean(val.code || val.accessToken), {
+    message: 'Either OAuth code or accessToken is required',
+  });
+
+export const metaConnectPageDtoSchema = z
+  .object({
+    userAccessToken: z.string().trim().min(10).max(4096),
+    pageId: z.string().trim().min(2).max(128),
   })
   .strict();
 
@@ -73,12 +92,16 @@ export interface IntegrationActorContext {
 }
 
 export class IntegrationsService {
+  private readonly metaClient: MetaGraphClient;
+
   constructor(
     private readonly getPrisma: () => PrismaClient = getPrismaClient,
     private readonly env: AppEnv = getEnv(),
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly automationsService?: AutomationsService
-  ) {}
+  ) {
+    this.metaClient = new MetaGraphClient(env, fetchImpl);
+  }
 
   private requireCustomerId(actor: IntegrationActorContext): string {
     if (!actor.tenantCustomerId) {
@@ -112,6 +135,9 @@ export class IntegrationsService {
         name: true,
         connected: true,
         enabled: true,
+        externalAccountId: true,
+        tokenExpiresAt: true,
+        metadata: true,
         receivedCount: true,
         lastSyncAt: true,
         lastTestStatus: true,
@@ -168,6 +194,9 @@ export class IntegrationsService {
         name: true,
         connected: true,
         enabled: true,
+        externalAccountId: true,
+        tokenExpiresAt: true,
+        metadata: true,
         receivedCount: true,
         lastSyncAt: true,
         lastTestStatus: true,
@@ -689,7 +718,7 @@ export class IntegrationsService {
     }
 
     if (sourceKey === 'meta_ads') {
-      const pageId = String(creds.pageId || mapping.pageId || '').trim();
+      const pageId = String(source.externalAccountId || creds.pageId || mapping.pageId || '').trim();
       const accessToken = String(creds.accessToken || '').trim();
       if (!pageId || !accessToken) {
         await prisma.leadSource.update({
@@ -700,7 +729,7 @@ export class IntegrationsService {
           ok: false,
           sourceKey,
           status: 'MissingCredentials',
-          message: 'Save Facebook Page ID and Page Leadgen Access Token first.',
+          message: 'Connect a Facebook Page or save Page ID and Page Leadgen Access Token first.',
         };
       }
       const version = this.env.META_GRAPH_API_VERSION || 'v21.0';
@@ -713,22 +742,172 @@ export class IntegrationsService {
       );
       const data = (await response.json().catch(() => ({}))) as { name?: string; error?: { message?: string } };
       const ok = response.ok && Boolean(data.name || data.error === undefined);
+      let leadgenSubscribed = false;
+      let leadForms: Array<{ id: string; name: string; status?: string; leads_count?: number }> = [];
+      if (ok) {
+        const subApps = await this.metaClient
+          .getPageSubscribedApps({ pageId, pageAccessToken: accessToken })
+          .catch(() => []);
+        leadgenSubscribed = subApps.some(
+          (app) => Array.isArray(app.subscribed_fields) && app.subscribed_fields.includes('leadgen')
+        );
+        leadForms = await this.metaClient
+          .listPageLeadForms({ pageId, pageAccessToken: accessToken })
+          .catch(() => []);
+      }
+      const existingMeta =
+        source.metadata && typeof source.metadata === 'object'
+          ? (source.metadata as Record<string, unknown>)
+          : {};
       const status = ok ? 'Success' : 'Failed';
       await prisma.leadSource.update({
         where: { id: source.id },
-        data: { lastTestStatus: status },
+        data: {
+          lastTestStatus: status,
+          ...(ok
+            ? {
+                metadata: {
+                  ...existingMeta,
+                  pageId,
+                  pageName: data.name || existingMeta.pageName || pageId,
+                  webhookSubscribed: leadgenSubscribed,
+                  leadForms,
+                } as Prisma.InputJsonValue,
+              }
+            : {}),
+        },
       });
       return {
         ok,
         sourceKey,
         status,
+        leadgenSubscribed,
+        leadFormsCount: leadForms.length,
         message: ok
-          ? `Connected to Meta Page "${data.name || pageId}".`
+          ? `Connected to Meta Page "${data.name || pageId}"${leadgenSubscribed ? ' (leadgen webhook active)' : ''}.`
           : data.error?.message || `Meta Page verification failed (${response.status}).`,
       };
     }
 
     return { ok: true, sourceKey, status: 'Success', message: 'Configuration stored.' };
+  }
+
+  async discoverMetaPages(
+    dto: z.infer<typeof metaOAuthPagesDtoSchema>,
+    actor: IntegrationActorContext
+  ) {
+    this.requireCustomerId(actor);
+    let userAccessToken = dto.accessToken || '';
+    if (dto.code) {
+      const exchanged = await this.metaClient.exchangeOAuthCode({
+        code: dto.code,
+        redirectUri: dto.redirectUri,
+      });
+      userAccessToken = exchanged.access_token;
+      try {
+        const ll = await this.metaClient.exchangeLongLivedToken({ accessToken: userAccessToken });
+        if (ll.access_token) userAccessToken = ll.access_token;
+      } catch {
+        // Keep initial token if long-lived exchange is not applicable
+      }
+    }
+
+    const pages = await this.metaClient.listUserPages({ accessToken: userAccessToken });
+    return {
+      userAccessToken,
+      pages: pages.map((p) => ({
+        id: p.id,
+        name: p.name,
+        instagramBusinessAccount: p.instagram_business_account || null,
+      })),
+    };
+  }
+
+  async connectMetaPage(
+    dto: z.infer<typeof metaConnectPageDtoSchema>,
+    actor: IntegrationActorContext
+  ) {
+    const prisma = this.getPrisma();
+    const customerId = this.requireCustomerId(actor);
+    const pages = await this.metaClient.listUserPages({ accessToken: dto.userAccessToken });
+    const selectedPage = pages.find((p) => p.id === dto.pageId);
+    if (!selectedPage) {
+      throw new NotFoundError('Selected Facebook Page was not found for this Meta account');
+    }
+
+    const pageAccessToken = selectedPage.access_token || dto.userAccessToken;
+    const subRes = await this.metaClient
+      .subscribePageLeadgen({
+        pageId: selectedPage.id,
+        pageAccessToken,
+      })
+      .catch(() => ({ success: false }));
+    const leadForms = await this.metaClient
+      .listPageLeadForms({
+        pageId: selectedPage.id,
+        pageAccessToken,
+      })
+      .catch(() => []);
+
+    const existing = await prisma.leadSource.findUnique({
+      where: { customerId_sourceKey: { customerId, sourceKey: 'meta_ads' } },
+    });
+    const existingMapping =
+      existing?.fieldMapping && typeof existing.fieldMapping === 'object'
+        ? (existing.fieldMapping as Record<string, unknown>)
+        : {};
+
+    const credentialsEncrypted = {
+      encrypted: encryptSecret(
+        JSON.stringify({
+          pageId: selectedPage.id,
+          accessToken: pageAccessToken,
+        }),
+        this.env
+      ),
+    } as Prisma.InputJsonValue;
+
+    const metadata = {
+      pageId: selectedPage.id,
+      pageName: selectedPage.name,
+      instagramAccountId: selectedPage.instagram_business_account?.id ?? null,
+      instagramUsername: selectedPage.instagram_business_account?.username ?? null,
+      webhookSubscribed: subRes.success,
+      leadForms,
+    };
+
+    const saved = await prisma.leadSource.upsert({
+      where: { customerId_sourceKey: { customerId, sourceKey: 'meta_ads' } },
+      update: {
+        connected: true,
+        enabled: true,
+        externalAccountId: selectedPage.id,
+        metadata: metadata as Prisma.InputJsonValue,
+        credentialsEncrypted,
+        fieldMapping: { ...existingMapping, pageId: selectedPage.id } as Prisma.InputJsonValue,
+        lastTestStatus: subRes.success ? 'Success' : 'Connected',
+        lastSyncAt: new Date(),
+      },
+      create: {
+        customerId,
+        sourceKey: 'meta_ads',
+        name: 'Meta Ads (Facebook & Instagram)',
+        connected: true,
+        enabled: true,
+        externalAccountId: selectedPage.id,
+        metadata: metadata as Prisma.InputJsonValue,
+        credentialsEncrypted,
+        fieldMapping: { pageId: selectedPage.id } as Prisma.InputJsonValue,
+        lastTestStatus: subRes.success ? 'Success' : 'Connected',
+        lastSyncAt: new Date(),
+      },
+    });
+
+    return {
+      ...saved,
+      credentialsEncrypted: undefined,
+      hasCredentials: true,
+    };
   }
 
   async testExternalIntegration(id: string, actor: IntegrationActorContext) {

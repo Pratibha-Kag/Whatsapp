@@ -5,15 +5,23 @@ import useWhatsAppStore from '../../store/useWhatsAppStore';
 import useAppStore, { normalizeRoleKey } from '../../store/useStore';
 import { resolveScopedCustomerId } from '../../lib/crmUtils';
 import { isApiAuthEnabled } from '../../services/api';
+import { isMetaEmbeddedSignupConfigured, launchWhatsAppEmbeddedSignup } from '../../lib/metaSdk';
 import { toast } from '../ui/Toast';
 
 const WhatsAppConnectModal = () => {
     const { role, user, selectedAccount, customers = [] } = useAppStore();
     const isSuperAdmin = normalizeRoleKey(role) === 'SUPER_ADMIN';
     const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, 'All', user);
-    const { isConnectModalOpen, setIsConnectModalOpen, connectAccount, setAccountStatus } = useWhatsAppStore();
+    const {
+        isConnectModalOpen,
+        setIsConnectModalOpen,
+        connectAccount,
+        connectWhatsAppEmbeddedSignup,
+        setAccountStatus,
+    } = useWhatsAppStore();
     const apiMode = isApiAuthEnabled();
     const [connectMethod, setConnectMethod] = useState(apiMode ? 'phone' : 'qr'); // 'qr' | 'phone'
+    const [showManualFallback, setShowManualFallback] = useState(!isMetaEmbeddedSignupConfigured());
     const [targetCustomerId, setTargetCustomerId] = useState('');
     const [phoneNumber, setPhoneNumber] = useState('');
     const [businessName, setBusinessName] = useState('');
@@ -85,6 +93,38 @@ const WhatsAppConnectModal = () => {
                 setStep('idle');
             }, 800);
         }, 1600);
+    };
+
+    const handleEmbeddedSignup = async () => {
+        setErrorMsg('');
+        const resolvedCustomerId =
+            isSuperAdmin && (scopedTenantId === 'All' || scopedTenantId === '__unassigned__')
+                ? targetCustomerId
+                : scopedTenantId !== 'All' && scopedTenantId !== '__unassigned__'
+                ? scopedTenantId
+                : undefined;
+        if (isSuperAdmin && !resolvedCustomerId) {
+            const msg = 'Please select a Customer Workspace before launching Meta Embedded Signup.';
+            setErrorMsg(msg);
+            toast.error(msg);
+            return;
+        }
+        setIsConnecting(true);
+        setStep('verifying');
+        try {
+            const signupResult = await launchWhatsAppEmbeddedSignup();
+            await connectWhatsAppEmbeddedSignup(signupResult, resolvedCustomerId);
+            setStep('connected');
+            toast.success('WhatsApp Business Account connected via Meta Embedded Signup!');
+            setStep('idle');
+        } catch (err) {
+            const msg = err?.message || 'Meta Embedded Signup failed';
+            setErrorMsg(msg);
+            toast.error(msg);
+            setStep('idle');
+        } finally {
+            setIsConnecting(false);
+        }
     };
 
     const handleClose = () => {
@@ -230,6 +270,42 @@ const WhatsAppConnectModal = () => {
                                         </select>
                                     </div>
                                 )}
+                                {apiMode && (
+                                    <div className="p-4 bg-[#111318] border border-[#2D333B] rounded-2xl space-y-3">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <div>
+                                                <h4 className="text-xs font-black uppercase tracking-wider text-white">
+                                                    Connect with Meta (Embedded Signup)
+                                                </h4>
+                                                <p className="text-[11px] text-slate-400 mt-0.5">
+                                                    1-click Facebook Business Login via Central Meta App
+                                                </p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={handleEmbeddedSignup}
+                                                disabled={isConnecting}
+                                                className="px-4 py-2 rounded-xl bg-[#1877F2] hover:bg-[#166FE5] disabled:opacity-60 text-xs font-bold text-white transition-colors shrink-0"
+                                            >
+                                                Connect with Meta
+                                            </button>
+                                        </div>
+                                        {!isMetaEmbeddedSignupConfigured() && (
+                                            <p className="text-[11px] text-amber-300">
+                                                Central Meta App ID / Embedded Signup Config ID (`VITE_META_APP_ID`, `VITE_META_EMBEDDED_SIGNUP_CONFIG_ID`) not configured yet. You can use Manual System User credentials below.
+                                            </p>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowManualFallback((p) => !p)}
+                                            className="text-[11px] font-bold text-indigo-400 hover:text-indigo-300"
+                                        >
+                                            {showManualFallback ? 'Hide Manual System User Fallback ▲' : 'Use Manual System User Credentials ▼'}
+                                        </button>
+                                    </div>
+                                )}
+                                {(!apiMode || showManualFallback) && (
+                                    <div className="space-y-4">
                                 <div>
                                     <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest block mb-1.5 ml-1">Business Account Name</label>
                                     <input
@@ -290,6 +366,8 @@ const WhatsAppConnectModal = () => {
                                     <ShieldCheck size={16} className="text-emerald-400 shrink-0 mt-0.5" />
                                     <span>{apiMode ? 'Credentials are encrypted with AES-256-GCM before storage.' : 'Demo environment: Simulated pairing token will be generated automatically upon connecting.'}</span>
                                 </div>
+                                    </div>
+                                )}
                             </div>
                         )}
                     </div>

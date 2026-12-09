@@ -12,6 +12,16 @@ export const connectWhatsAppDtoSchema = z
   })
   .strict();
 
+export const embeddedSignupWhatsAppDtoSchema = z
+  .object({
+    code: z.string().trim().min(6).max(4096),
+    wabaId: z.string().trim().min(4).max(64).optional(),
+    phoneNumberId: z.string().trim().min(4).max(64).optional(),
+    businessPortfolioId: z.string().trim().min(4).max(64).optional(),
+    redirectUri: z.string().trim().url().optional(),
+  })
+  .strict();
+
 export const disconnectWhatsAppDtoSchema = z
   .object({
     channelAccountId: z.string().uuid().optional(),
@@ -19,4 +29,5 @@ export const disconnectWhatsAppDtoSchema = z
   .strict();
 
 export type ConnectWhatsAppDto = z.infer<typeof connectWhatsAppDtoSchema>;
+export type EmbeddedSignupWhatsAppDto = z.infer<typeof embeddedSignupWhatsAppDtoSchema>;
 export type DisconnectWhatsAppDto = z.infer<typeof disconnectWhatsAppDtoSchema>;

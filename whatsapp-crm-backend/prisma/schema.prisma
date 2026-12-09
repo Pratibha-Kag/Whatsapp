@@ -500,6 +500,12 @@ model ChannelAccount {
   phoneOrUsername      String        @db.VarChar(64)
   wabaId               String?       @db.VarChar(64)
   phoneNumberId        String?       @db.VarChar(64)
+  metaUserId           String?       @db.VarChar(64)
+  businessPortfolioId  String?       @db.VarChar(64)
+  tokenType            String?       @db.VarChar(32)
+  tokenExpiresAt       DateTime?
+  grantedScopes        Json?
+  webhookSubscribed    Boolean       @default(false)
   accessTokenEncrypted String?       @db.Text
   botTokenEncrypted    String?       @db.Text
   status               ChannelStatus @default(disconnected)
@@ -513,6 +519,7 @@ model ChannelAccount {
   conversations Conversation[]
 
   @@index([customerId, channelType])
+  @@index([customerId, phoneNumberId])
 }
 
 model Conversation {
@@ -918,6 +925,9 @@ model LeadSource {
   name                 String    @db.VarChar(128)
   connected            Boolean   @default(false)
   enabled              Boolean   @default(false)
+  externalAccountId    String?   @db.VarChar(128)
+  tokenExpiresAt       DateTime?
+  metadata             Json?
   receivedCount        Int       @default(0)
   lastSyncAt           DateTime?
   lastTestStatus       String?   @db.VarChar(64)
@@ -929,6 +939,7 @@ model LeadSource {
   leads    Lead[]
 
   @@unique([customerId, sourceKey])
+  @@index([sourceKey, externalAccountId])
 }
 
 model MetaAdsWorkspace {

@@ -24,15 +24,24 @@ export interface AutomationRunJobData {
   variables?: Record<string, string>;
 }
 
+export interface MetaLeadGenJobData {
+  pageId?: string;
+  adId?: string;
+  formId?: string;
+  leadgenId: string;
+}
+
 export interface QueueHandlers {
   onMessageJob?: (data: OutboundMessageJobData) => Promise<void>;
   onCampaignJob?: (data: CampaignDispatchJobData) => Promise<void>;
   onAutomationJob?: (data: AutomationRunJobData) => Promise<void>;
+  onMetaLeadGenJob?: (data: MetaLeadGenJobData) => Promise<void>;
 }
 
 let messageQueue: Queue<OutboundMessageJobData> | null = null;
 let campaignQueue: Queue<CampaignDispatchJobData> | null = null;
 let automationQueue: Queue<AutomationRunJobData> | null = null;
+let leadIngestQueue: Queue<MetaLeadGenJobData> | null = null;
 const activeWorkers: Worker[] = [];
 let registeredHandlers: QueueHandlers = {};
 let queueLogger: Logger | null = null;
@@ -133,6 +142,16 @@ export async function initQueuesAndWorkers(env: AppEnv, logger: Logger): Promise
     },
   });
 
+  leadIngestQueue = new Queue<MetaLeadGenJobData>('lead-ingest', {
+    connection: queueConn,
+    defaultJobOptions: {
+      attempts: 5,
+      backoff: { type: 'exponential', delay: 2000 },
+      removeOnComplete: { count: 200 },
+      removeOnFail: { count: 500 },
+    },
+  });
+
   const msgWorker = new Worker<OutboundMessageJobData>(
     'message-outbound',
     async (job: Job<OutboundMessageJobData>) => {
@@ -169,12 +188,30 @@ export async function initQueuesAndWorkers(env: AppEnv, logger: Logger): Promise
     { connection: workerConn }
   );
 
+  const leadIngestWorker = new Worker<MetaLeadGenJobData>(
+    'lead-ingest',
+    async (job: Job<MetaLeadGenJobData>) => {
+      if (registeredHandlers.onMetaLeadGenJob) {
+        await registeredHandlers.onMetaLeadGenJob(job.data);
+      } else {
+        logger.debug({ jobId: job.id, data: job.data }, 'Processed lead-ingest job (no handler registered)');
+      }
+    },
+    { connection: workerConn }
+  );
+
   attachWorkerLifecycleLogging(msgWorker, 'message-outbound', logger);
   attachWorkerLifecycleLogging(campWorker, 'campaign-dispatch', logger);
   attachWorkerLifecycleLogging(autoWorker, 'automation-runner', logger);
-  activeWorkers.push(msgWorker, campWorker, autoWorker);
+  attachWorkerLifecycleLogging(leadIngestWorker, 'lead-ingest', logger);
+  activeWorkers.push(msgWorker, campWorker, autoWorker, leadIngestWorker);
 
-  await Promise.all([msgWorker.waitUntilReady(), campWorker.waitUntilReady(), autoWorker.waitUntilReady()]);
+  await Promise.all([
+    msgWorker.waitUntilReady(),
+    campWorker.waitUntilReady(),
+    autoWorker.waitUntilReady(),
+    leadIngestWorker.waitUntilReady(),
+  ]);
 
   logger.info('Redis verified and BullMQ queues/workers ready');
   return true;
@@ -239,16 +276,37 @@ export async function enqueueAutomationJob(data: AutomationRunJobData): Promise<
   return { queued: false };
 }
 
+export async function enqueueMetaLeadGenJob(data: MetaLeadGenJobData): Promise<{ queued: boolean }> {
+  if (leadIngestQueue) {
+    await leadIngestQueue.add('meta-leadgen', data, {
+      jobId: `meta_leadgen_${data.leadgenId}`,
+    });
+    return { queued: true };
+  }
+  assertQueueAvailableInProduction('lead-ingest');
+  if (registeredHandlers.onMetaLeadGenJob) {
+    const handler = registeredHandlers.onMetaLeadGenJob;
+    setImmediate(() => {
+      handler(data).catch((err) => {
+        queueLogger?.error({ err, data }, 'In-process Meta leadgen job failed');
+      });
+    });
+  }
+  return { queued: false };
+}
+
 export async function shutdownQueues(): Promise<void> {
   await Promise.allSettled(activeWorkers.map((w) => w.close()));
   await Promise.allSettled([
     messageQueue?.close(),
     campaignQueue?.close(),
     automationQueue?.close(),
+    leadIngestQueue?.close(),
   ]);
   activeWorkers.length = 0;
   messageQueue = null;
   campaignQueue = null;
   automationQueue = null;
+  leadIngestQueue = null;
   queueLogger = null;
 }

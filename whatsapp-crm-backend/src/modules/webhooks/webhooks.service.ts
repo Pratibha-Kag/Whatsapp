@@ -22,6 +22,14 @@ export interface MetaLeadGenHookPayload {
   leadgenId: string;
 }
 
+export interface InstagramCommentHookPayload {
+  igAccountId: string;
+  commentId: string;
+  mediaId?: string;
+  commenterUsername?: string;
+  text: string;
+}
+
 interface MetaWebhookPayload {
   object?: string;
   entry?: Array<{
@@ -29,6 +37,10 @@ interface MetaWebhookPayload {
     changes?: Array<{
       field?: string;
       value?: {
+        id?: string;
+        text?: string;
+        from?: { id?: string; username?: string };
+        media?: { id?: string };
         metadata?: { phone_number_id?: string };
         messages?: Array<{
           id?: string;
@@ -56,6 +68,7 @@ const OPT_IN_KEYWORDS = new Set(['START', 'UNSTOP', 'SUBSCRIBE']);
 export class WebhooksService {
   private onInboundMessage?: (payload: InboundMessageHookPayload) => Promise<void>;
   private onMetaLeadGen?: (payload: MetaLeadGenHookPayload) => Promise<void>;
+  private onInstagramComment?: (payload: InstagramCommentHookPayload) => Promise<void>;
 
   constructor(
     private readonly getPrisma: () => PrismaClient = getPrismaClient,
@@ -70,6 +83,12 @@ export class WebhooksService {
 
   setMetaLeadGenHandler(handler: (payload: MetaLeadGenHookPayload) => Promise<void>): void {
     this.onMetaLeadGen = handler;
+  }
+
+  setInstagramCommentHandler(
+    handler: (payload: InstagramCommentHookPayload) => Promise<void>
+  ): void {
+    this.onInstagramComment = handler;
   }
 
   verifyChallenge(
@@ -126,6 +145,7 @@ export class WebhooksService {
     let processedMessages = 0;
     let processedStatuses = 0;
     let processedLeadGen = 0;
+    let processedComments = 0;
 
     for (const entry of payload.entry ?? []) {
       for (const change of entry.changes ?? []) {
@@ -139,9 +159,23 @@ export class WebhooksService {
               formId: value.form_id,
               adId: value.ad_id,
               pageId: value.page_id ?? entry.id,
-            }).catch(() => {});
+            });
           }
           processedLeadGen += 1;
+          continue;
+        }
+
+        if (payload.object === 'instagram' && change.field === 'comments' && value.id && value.text) {
+          if (this.onInstagramComment && entry.id) {
+            await this.onInstagramComment({
+              igAccountId: entry.id,
+              commentId: value.id,
+              mediaId: value.media?.id,
+              commenterUsername: value.from?.username || value.from?.id || 'instagram_user',
+              text: value.text,
+            }).catch(() => {});
+          }
+          processedComments += 1;
           continue;
         }
 
@@ -317,6 +351,7 @@ export class WebhooksService {
       processedMessages,
       processedStatuses,
       processedLeadGen,
+      processedComments,
     };
   }
 }

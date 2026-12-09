@@ -2396,6 +2396,38 @@ const useAppStore = create((set, get) => {
             return updatedSource;
         },
 
+        discoverMetaPages: async (payload, customerId = null) => {
+            if (!isApiAuthEnabled()) {
+                return { userAccessToken: 'demo', pages: [] };
+            }
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                : '';
+            const res = await apiRequest(`/lead-sources/meta_ads/oauth-pages${query}`, {
+                method: 'POST',
+                body: payload,
+            });
+            return res?.data || { userAccessToken: '', pages: [] };
+        },
+
+        connectMetaPage: async (payload, customerId = null) => {
+            if (!isApiAuthEnabled()) return null;
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                : '';
+            const res = await apiRequest(`/lead-sources/meta_ads/connect-page${query}`, {
+                method: 'POST',
+                body: payload,
+            });
+            const updatedSource = res?.data;
+            if (updatedSource) {
+                await get().fetchLeadSources(resolvedTenant).catch(() => {});
+            }
+            return updatedSource;
+        },
+
         toggleLeadSource: async (sourceId, customerId = null) => {
             if (isApiAuthEnabled()) {
                 const state = get();

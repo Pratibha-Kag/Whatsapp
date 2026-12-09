@@ -733,7 +733,39 @@ const LeadSourceHub = ({
                                 )}
 
                                 {activeSource.id === 'meta_ads' && (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                                    <div className="space-y-3">
+                                        {activeSource.metadata?.pageName && (
+                                            <div className="p-3 rounded-xl bg-[#111318] border border-emerald-500/20 text-xs space-y-1.5">
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                    <span className="font-bold text-white">
+                                                        Connected Page: {activeSource.metadata.pageName} ({activeSource.externalAccountId || activeSource.metadata.pageId})
+                                                    </span>
+                                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${activeSource.metadata.webhookSubscribed ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>
+                                                        {activeSource.metadata.webhookSubscribed ? 'Leadgen Webhook Active' : 'Webhook Pending'}
+                                                    </span>
+                                                </div>
+                                                {activeSource.metadata.instagramUsername && (
+                                                    <p className="text-pink-300 font-semibold">
+                                                        Linked Instagram: @{activeSource.metadata.instagramUsername}
+                                                    </p>
+                                                )}
+                                                {Array.isArray(activeSource.metadata.leadForms) && activeSource.metadata.leadForms.length > 0 && (
+                                                    <div className="pt-1 border-t border-white/10">
+                                                        <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
+                                                            Discovered Lead Forms ({activeSource.metadata.leadForms.length})
+                                                        </p>
+                                                        <div className="flex flex-wrap gap-1.5">
+                                                            {activeSource.metadata.leadForms.slice(0, 6).map((f) => (
+                                                                <span key={f.id} className="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-[10px] text-slate-200">
+                                                                    {f.name}
+                                                                </span>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                                         <div className="space-y-1 min-w-0">
                                             <label htmlFor="cred-meta-pageid" className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
                                                 Facebook Page ID
@@ -768,6 +800,7 @@ const LeadSourceHub = ({
                                                 }
                                                 className="w-full min-h-[40px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#8B5CF6]"
                                             />
+                                        </div>
                                         </div>
                                     </div>
                                 )}

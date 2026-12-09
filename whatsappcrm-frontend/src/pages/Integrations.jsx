@@ -5,12 +5,24 @@ import useWhatsAppStore from '../store/useWhatsAppStore';
 import useAppStore from '../store/useStore';
 import { resolveScopedCustomerId } from '../lib/crmUtils';
 import { isApiAuthEnabled } from '../services/api';
+import { isMetaAppConfigured, launchMetaPagesLogin } from '../lib/metaSdk';
 import WhatsAppConnectModal from '../components/whatsapp/WhatsAppConnectModal';
 import WhatsAppDisconnectModal from '../components/whatsapp/WhatsAppDisconnectModal';
 import { toast } from '../components/ui/Toast';
 
 const Integrations = () => {
-    const { role, user, selectedAccount, customers = [], fetchCustomers } = useAppStore();
+    const {
+        role,
+        user,
+        selectedAccount,
+        customers = [],
+        fetchCustomers,
+        leadSources = [],
+        leadSourcesByCustomer = {},
+        fetchLeadSources,
+        discoverMetaPages,
+        connectMetaPage,
+    } = useAppStore();
     const {
         getAccountForCustomer,
         fetchInboxData,
@@ -23,12 +35,71 @@ const Integrations = () => {
     const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, customers[0]?.id || 'cust-001', user);
     const waAccount = getAccountForCustomer(scopedTenantId);
     const waConnected = Boolean(waAccount?.connected);
+    const tenantSources = leadSourcesByCustomer[scopedTenantId] || leadSources || [];
+    const metaAdsSource = tenantSources.find((s) => (s.sourceKey || s.id) === 'meta_ads');
+    const metaPageInfo = metaAdsSource?.metadata || {};
+
+    const [metaOAuthToken, setMetaOAuthToken] = useState('');
+    const [discoveredPages, setDiscoveredPages] = useState([]);
+    const [selectedMetaPageId, setSelectedMetaPageId] = useState('');
+    const [isMetaConnecting, setIsMetaConnecting] = useState(false);
 
     useEffect(() => {
         if (!apiMode) return;
         fetchInboxData().catch(() => {});
         fetchCustomers().catch(() => {});
-    }, [apiMode, fetchInboxData, fetchCustomers]);
+        if (scopedTenantId && scopedTenantId !== 'All' && scopedTenantId !== '__unassigned__') {
+            fetchLeadSources(scopedTenantId).catch(() => {});
+        }
+    }, [apiMode, scopedTenantId, fetchInboxData, fetchCustomers, fetchLeadSources]);
+
+    const handleConnectMetaPages = async () => {
+        if (!apiMode) {
+            toast.info('Meta Page OAuth requires live API mode and Central Meta App configuration.');
+            return;
+        }
+        if (!isMetaAppConfigured()) {
+            toast.error('Central Meta App ID (VITE_META_APP_ID) is not configured yet.');
+            return;
+        }
+        setIsMetaConnecting(true);
+        try {
+            const loginRes = await launchMetaPagesLogin();
+            const res = await discoverMetaPages(loginRes, scopedTenantId);
+            setMetaOAuthToken(res.userAccessToken || '');
+            setDiscoveredPages(res.pages || []);
+            if (res.pages?.[0]?.id) {
+                setSelectedMetaPageId(res.pages[0].id);
+            }
+            if (!res.pages?.length) {
+                toast.warning('No Facebook Pages found for this Meta account.');
+            } else {
+                toast.success(`Found ${res.pages.length} Facebook Page(s). Select one to connect.`);
+            }
+        } catch (err) {
+            toast.error(err?.message || 'Meta Page OAuth failed');
+        } finally {
+            setIsMetaConnecting(false);
+        }
+    };
+
+    const handleSaveConnectedPage = async () => {
+        if (!metaOAuthToken || !selectedMetaPageId) return;
+        setIsMetaConnecting(true);
+        try {
+            await connectMetaPage(
+                { userAccessToken: metaOAuthToken, pageId: selectedMetaPageId },
+                scopedTenantId
+            );
+            setDiscoveredPages([]);
+            setMetaOAuthToken('');
+            toast.success('Facebook Page & linked Instagram account connected for Lead Ads!');
+        } catch (err) {
+            toast.error(err?.message || 'Failed to connect Facebook Page');
+        } finally {
+            setIsMetaConnecting(false);
+        }
+    };
 
     // Telegram Bot State (F5: TG-1 to TG-4)
     const [tgConnected, setTgConnected] = useState(true);
@@ -90,26 +161,50 @@ const Integrations = () => {
                     
                     {waConnected ? (
                         <div className="space-y-4 mt-auto">
-                            <div className="bg-[#111318] border border-[#2D333B] rounded-xl p-3 px-4">
-                                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-widest block mb-1">Phone Number</span>
-                                <span className="text-[13px] font-bold text-slate-200">
+                            <div className="bg-[#111318] border border-[#2D333B] rounded-xl p-3 px-4 space-y-1.5">
+                                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-widest block">Phone Number</span>
+                                <span className="text-[13px] font-bold text-slate-200 block">
                                     {waAccount?.phone || waAccount?.businessName || 'Connected'}
                                 </span>
+                                {waAccount?.wabaId && (
+                                    <span className="text-[11px] font-mono text-slate-400 block">
+                                        WABA: {waAccount.wabaId} • Tier: {waAccount.messagingLimit || '1K/day'}
+                                    </span>
+                                )}
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">
+                                        Quality: {waAccount?.qualityRating || 'Green'}
+                                    </span>
+                                    {waAccount?.webhookSubscribed && (
+                                        <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-bold">
+                                            Webhook Subscribed
+                                        </span>
+                                    )}
+                                </div>
                             </div>
-                            <button
-                                onClick={() => {
-                                    if (apiMode) {
-                                        setIsDisconnectModalOpen(true);
-                                    } else {
-                                        disconnectAccount(scopedTenantId);
-                                        toast.info('WhatsApp Business Account disconnected.');
-                                    }
-                                }}
-                                className="h-11 w-full bg-transparent text-white rounded-xl text-[11px] font-bold uppercase tracking-widest hover:bg-[#2D333B] transition-colors border border-[#2D333B] max-sm:bg-rose-50/95 max-sm:!text-rose-700 max-sm:!border-rose-300 max-sm:hover:bg-rose-100 max-sm:shadow-sm flex items-center justify-center gap-2"
-                            >
-                                <Link2 size={14} />
-                                Disconnect
-                            </button>
+                            <div className="grid grid-cols-2 gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsConnectModalOpen(true)}
+                                    className="h-11 bg-[#111318] text-indigo-300 rounded-xl text-[11px] font-bold uppercase tracking-wider hover:bg-[#2D333B] transition-colors border border-[#2D333B]"
+                                >
+                                    Reconnect
+                                </button>
+                                <button
+                                    onClick={() => {
+                                        if (apiMode) {
+                                            setIsDisconnectModalOpen(true);
+                                        } else {
+                                            disconnectAccount(scopedTenantId);
+                                            toast.info('WhatsApp Business Account disconnected.');
+                                        }
+                                    }}
+                                    className="h-11 bg-transparent text-white rounded-xl text-[11px] font-bold uppercase tracking-wider hover:bg-[#2D333B] transition-colors border border-[#2D333B] max-sm:bg-rose-50/95 max-sm:!text-rose-700 max-sm:!border-rose-300 max-sm:hover:bg-rose-100 max-sm:shadow-sm flex items-center justify-center gap-1.5"
+                                >
+                                    <Link2 size={14} />
+                                    Disconnect
+                                </button>
+                            </div>
                         </div>
                     ) : (
                         <button 
@@ -222,26 +317,50 @@ const Integrations = () => {
                         </div>
                         <h3 className="font-bold text-lg leading-tight mt-2">Facebook Page</h3>
                     </div>
-                    <p className="text-slate-400 text-[13px] leading-relaxed mb-6 flex-1">
-                        Connect Facebook Page for Lead Ad webhooks and customer messaging integration.
+                    <p className="text-slate-400 text-[13px] leading-relaxed mb-4 flex-1">
+                        Connect Facebook Page for Lead Ads webhooks (`leadgen`) via Central Meta App OAuth.
                     </p>
+                    {metaPageInfo?.pageName && (
+                        <div className="mb-4 p-3 rounded-xl bg-[#111318] border border-emerald-500/20 text-xs space-y-1">
+                            <div className="font-bold text-white">{metaPageInfo.pageName}</div>
+                            <div className="text-[11px] text-emerald-400">
+                                {metaPageInfo.webhookSubscribed ? 'Leadgen Webhook Subscribed' : 'Connected'}
+                            </div>
+                        </div>
+                    )}
+                    {discoveredPages.length > 0 && (
+                        <div className="mb-4 space-y-2 p-3 rounded-xl bg-[#111318] border border-indigo-500/30">
+                            <select
+                                value={selectedMetaPageId}
+                                onChange={(e) => setSelectedMetaPageId(e.target.value)}
+                                className="w-full px-3 py-2 rounded-lg bg-[#1C1F26] border border-[#2D333B] text-xs text-white"
+                            >
+                                {discoveredPages.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                        {p.name}{p.instagramBusinessAccount?.username ? ` (@${p.instagramBusinessAccount.username})` : ''}
+                                    </option>
+                                ))}
+                            </select>
+                            <button
+                                type="button"
+                                disabled={isMetaConnecting}
+                                onClick={handleSaveConnectedPage}
+                                className="h-9 w-full bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-[11px] font-bold uppercase tracking-wider"
+                            >
+                                {isMetaConnecting ? 'Connecting...' : 'Save Selected Page'}
+                            </button>
+                        </div>
+                    )}
                     <div className="space-y-3 mt-auto">
-                        <button 
-                            onClick={() => window.open('https://www.facebook.com/login.php', '_blank')}
-                            className="h-11 w-full bg-[#5D5FEF] text-white rounded-xl text-[11px] font-bold uppercase tracking-widest hover:bg-[#4F51E5] transition-colors flex items-center justify-center gap-2"
+                        <button
+                            type="button"
+                            disabled={isMetaConnecting}
+                            onClick={handleConnectMetaPages}
+                            className="h-11 w-full bg-[#5D5FEF] text-white rounded-xl text-[11px] font-bold uppercase tracking-widest hover:bg-[#4F51E5] disabled:opacity-60 transition-colors flex items-center justify-center gap-2"
                         >
                             <Link2 size={14} />
-                            Connect Facebook Page
+                            {isMetaConnecting ? 'Connecting...' : metaPageInfo?.pageName ? 'Reconnect Facebook Page' : 'Connect Facebook Page'}
                         </button>
-                        {/* Duplicate Facebook connection button commented out per client scope cleanup:
-                        <button 
-                            onClick={() => window.open('https://www.facebook.com/login.php', '_blank')}
-                            className="h-11 w-full bg-[#5D5FEF] text-white rounded-xl text-[11px] font-bold uppercase tracking-widest hover:bg-[#4F51E5] transition-colors flex items-center justify-center gap-2"
-                        >
-                            <Link2 size={14} />
-                            Connect using Business
-                        </button>
-                        */}
                     </div>
                 </div>
 
@@ -255,15 +374,25 @@ const Integrations = () => {
                         </div>
                         <h3 className="font-bold text-lg leading-tight mt-2">Instagram</h3>
                     </div>
-                    <p className="text-slate-400 text-[13px] leading-relaxed mb-6 flex-1">
-                        Connect Instagram Business account for direct customer messaging and lead capture.
+                    <p className="text-slate-400 text-[13px] leading-relaxed mb-4 flex-1">
+                        Linked automatically via your Facebook Page for Instagram Lead Ads &amp; comment automation.
                     </p>
-                    <button 
-                        onClick={() => window.open('https://www.instagram.com/accounts/login/', '_blank')}
-                        className="h-11 w-full bg-[#5D5FEF] text-white rounded-xl text-[11px] font-bold uppercase tracking-widest hover:bg-[#4F51E5] transition-colors flex items-center justify-center gap-2 mt-auto"
+                    {metaPageInfo?.instagramUsername && (
+                        <div className="mb-4 p-3 rounded-xl bg-[#111318] border border-pink-500/20 text-xs">
+                            <span className="font-bold text-pink-300">@{metaPageInfo.instagramUsername}</span>
+                            <span className="block text-[11px] text-slate-400 mt-0.5">
+                                Linked to {metaPageInfo.pageName || 'Facebook Page'}
+                            </span>
+                        </div>
+                    )}
+                    <button
+                        type="button"
+                        disabled={isMetaConnecting}
+                        onClick={handleConnectMetaPages}
+                        className="h-11 w-full bg-[#5D5FEF] text-white rounded-xl text-[11px] font-bold uppercase tracking-widest hover:bg-[#4F51E5] disabled:opacity-60 transition-colors flex items-center justify-center gap-2 mt-auto"
                     >
                         <Link2 size={14} />
-                        Connect Instagram
+                        {metaPageInfo?.instagramUsername ? 'Reconnect Instagram Business' : 'Connect Instagram Business'}
                     </button>
                 </div>
 

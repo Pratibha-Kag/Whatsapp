@@ -17,6 +17,7 @@ import { WalletService } from './modules/wallet/wallet.service';
 import { WebhooksService } from './modules/webhooks/webhooks.service';
 import { WhatsAppDispatchService } from './modules/whatsapp/whatsappDispatch.service';
 import {
+  enqueueMetaLeadGenJob,
   initQueuesAndWorkers,
   registerQueueHandlers,
   shutdownQueues,
@@ -58,6 +59,112 @@ webhooksService.setInboundMessageHandler(async (payload) => {
 });
 
 webhooksService.setMetaLeadGenHandler(async (leadGen) => {
+  await enqueueMetaLeadGenJob(leadGen);
+});
+
+webhooksService.setInstagramCommentHandler(async (comment) => {
+  const prisma = getPrismaClient();
+  const metaSources = await prisma.leadSource.findMany({
+    where: { sourceKey: 'meta_ads', enabled: true },
+  });
+
+  let targetCustomerId: string | null = null;
+  let pageAccessToken: string | null = null;
+  for (const src of metaSources) {
+    const meta =
+      src.metadata && typeof src.metadata === 'object'
+        ? (src.metadata as { instagramAccountId?: string })
+        : {};
+    if (meta.instagramAccountId !== comment.igAccountId) continue;
+
+    targetCustomerId = src.customerId;
+    if (src.credentialsEncrypted && typeof src.credentialsEncrypted === 'object') {
+      const cipher = (src.credentialsEncrypted as { encrypted?: unknown }).encrypted;
+      if (typeof cipher === 'string' && cipher) {
+        try {
+          const creds = JSON.parse(decryptSecret(cipher, env)) as { accessToken?: string };
+          pageAccessToken = creds.accessToken || null;
+        } catch {
+          pageAccessToken = null;
+        }
+      }
+    }
+    break;
+  }
+
+  if (!targetCustomerId || !pageAccessToken) {
+    logger.warn({ igAccountId: comment.igAccountId }, 'No active Meta Page/IG account matched comment webhook');
+    return;
+  }
+
+  const rules = await prisma.instagramCommentRule.findMany({
+    where: { customerId: targetCustomerId, enabled: true },
+  });
+  const lowerText = comment.text.toLowerCase();
+  const matched = rules.find((r) => lowerText.includes(r.keyword.toLowerCase()));
+  if (!matched) return;
+
+  const now = new Date();
+  const recentLog = await prisma.instagramCommentLog.findFirst({
+    where: {
+      customerId: targetCustomerId,
+      commenter: comment.commenterUsername || 'instagram_user',
+      guardrailExpiresAt: { gt: now },
+    },
+    select: { id: true },
+  });
+  if (recentLog) {
+    await prisma.instagramCommentLog.create({
+      data: {
+        customerId: targetCustomerId,
+        ruleId: matched.id,
+        commenter: comment.commenterUsername || 'instagram_user',
+        postId: comment.mediaId ?? null,
+        keyword: matched.keyword,
+        status: 'Skipped (24h Guardrail)',
+      },
+    });
+    return;
+  }
+
+  let status = 'Replied';
+  try {
+    if (matched.publicReply) {
+      await metaClient.replyToInstagramComment({
+        commentId: comment.commentId,
+        message: matched.publicReply,
+        pageAccessToken,
+      });
+    }
+    await metaClient.sendInstagramPrivateReply({
+      igAccountId: comment.igAccountId,
+      commentId: comment.commentId,
+      message: matched.privateReply,
+      pageAccessToken,
+    });
+  } catch (err) {
+    status = `Failed: ${err instanceof Error ? err.message.slice(0, 100) : 'Graph API error'}`;
+  }
+
+  await prisma.instagramCommentLog.create({
+    data: {
+      customerId: targetCustomerId,
+      ruleId: matched.id,
+      commenter: comment.commenterUsername || 'instagram_user',
+      postId: comment.mediaId ?? null,
+      keyword: matched.keyword,
+      status,
+      guardrailExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    },
+  });
+});
+
+async function processMetaLeadGenJob(leadGen: {
+  pageId?: string;
+  adId?: string;
+  formId?: string;
+  leadgenId: string;
+}): Promise<void> {
   if (!leadGen.pageId) {
     logger.warn({ leadgenId: leadGen.leadgenId }, 'Ignoring Meta leadgen webhook missing pageId');
     return;
@@ -92,7 +199,7 @@ webhooksService.setMetaLeadGenHandler(async (leadGen) => {
       src.fieldMapping && typeof src.fieldMapping === 'object'
         ? (src.fieldMapping as Record<string, unknown> & { pageId?: string })
         : {};
-    const configuredPageId = String(creds.pageId || mapping.pageId || '').trim();
+    const configuredPageId = String(src.externalAccountId || creds.pageId || mapping.pageId || '').trim();
     if (configuredPageId && configuredPageId === leadGen.pageId) {
       targetCustomerId = src.customerId;
       targetSourceId = src.id;
@@ -164,6 +271,10 @@ webhooksService.setMetaLeadGenHandler(async (leadGen) => {
     fieldMap.get('country') ||
     null;
 
+  const platformStr = String(details.platform || '').toLowerCase();
+  const isInstagram = platformStr.includes('ig') || platformStr.includes('instagram');
+  const resolvedSource = isInstagram ? 'Instagram Lead Ads' : 'Facebook Lead Ads';
+
   const result = await ingestService.processInboundEvent({
     customerId: targetCustomerId,
     leadSourceId: targetSourceId,
@@ -175,11 +286,13 @@ webhooksService.setMetaLeadGenHandler(async (leadGen) => {
         phone,
         email,
         country,
-        source: 'Meta Ads',
+        source: resolvedSource,
         externalLeadId: leadGen.leadgenId,
-        externalFormId: leadGen.formId ?? null,
-        externalAdId: leadGen.adId ?? null,
-        platform: 'Meta Lead Ads',
+        externalCampaignId: details.campaign_id ?? null,
+        externalCampaignName: details.campaign_name ?? null,
+        externalFormId: details.form_id ?? leadGen.formId ?? null,
+        externalAdId: details.ad_id ?? leadGen.adId ?? null,
+        platform: resolvedSource,
       },
     },
   });
@@ -197,7 +310,7 @@ webhooksService.setMetaLeadGenHandler(async (leadGen) => {
       })
       .catch(() => {});
   }
-});
+}
 
 registerQueueHandlers({
   onMessageJob: async (data) => {
@@ -208,6 +321,9 @@ registerQueueHandlers({
   },
   onAutomationJob: async (data) => {
     await automationsService.runAutomationJob(data);
+  },
+  onMetaLeadGenJob: async (data) => {
+    await processMetaLeadGenJob(data);
   },
 });
 

@@ -338,6 +338,47 @@ const useWhatsAppStore = create((set, get) => ({
         });
     },
 
+    connectWhatsAppEmbeddedSignup: async (payload, customerId = null) => {
+        if (!isApiAuthEnabled()) {
+            return get().connectAccount(payload, customerId);
+        }
+        const query = customerId && customerId !== 'All' && customerId !== 'platform'
+            ? `?customerId=${encodeURIComponent(customerId)}`
+            : '';
+        const res = await apiRequest(`/channels/whatsapp/embedded-signup${query}`, {
+            method: 'POST',
+            body: payload,
+        });
+        const ch = res?.data;
+        const resolvedCid = ch?.customerId || customerId || 'cust-001';
+        set((state) => {
+            const nextAccount = {
+                id: ch?.id,
+                connected: ch?.status === 'connected',
+                status: ch?.status || 'connected',
+                businessName: ch?.businessName || 'WhatsApp Business',
+                phone: ch?.phoneOrUsername || '',
+                channelType: 'WhatsApp Cloud API (Embedded Signup)',
+                wabaId: ch?.wabaId || '',
+                phoneNumberId: ch?.phoneNumberId || '',
+                qualityRating: ch?.qualityRating || 'Green',
+                messagingLimit: ch?.messagingLimit || '1K/day',
+                webhookSubscribed: Boolean(ch?.webhookSubscribed),
+                connectedAt: ch?.lastSyncedAt || new Date().toISOString(),
+            };
+            const nextMap = { ...state.accountsByCustomer, [resolvedCid]: nextAccount };
+            const nextState = {
+                ...state,
+                account: resolvedCid === state.activeCustomerId ? nextAccount : state.account,
+                accountsByCustomer: nextMap,
+                isConnectModalOpen: false,
+            };
+            persistState(nextState);
+            return nextState;
+        });
+        return ch;
+    },
+
     setAccountStatus: (status, customerId = 'cust-001') => {
         set((state) => {
             const prevAcc = state.accountsByCustomer?.[customerId] || state.account;

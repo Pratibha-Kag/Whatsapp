@@ -156,6 +156,31 @@ export class WhatsAppDispatchService {
       });
       realtimeEmitter.emitToTenant(msg.customerId, 'conversation:message', updated);
     } catch (err) {
+      if (err instanceof MetaGraphError && (err.metaCode === 190 || err.statusCode === 401)) {
+        await prisma.channelAccount
+          .update({
+            where: { id: creds.channelAccountId },
+            data: { status: 'disconnected' },
+          })
+          .catch(() => {});
+        if (typeof (prisma as unknown as { notification?: { create?: unknown } }).notification?.create === 'function') {
+          await prisma.notification
+            .create({
+              data: {
+                customerId: msg.customerId,
+                targetRole: 'CUSTOMER_ADMIN',
+                title: 'WhatsApp Reconnection Required',
+                message: 'Your Meta WhatsApp access token expired or was revoked (Error 190). Please reconnect.',
+                type: 'warning',
+              },
+            })
+            .catch(() => {});
+        }
+        realtimeEmitter.emitToTenant(msg.customerId, 'channel:disconnected', {
+          channelAccountId: creds.channelAccountId,
+          reason: 'META_TOKEN_EXPIRED',
+        });
+      }
       const reason =
         err instanceof MetaGraphError
           ? err.message
