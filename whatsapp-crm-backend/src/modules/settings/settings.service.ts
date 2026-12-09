@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { getPrismaClient } from '../../config/database';
+import { getEnv, type AppEnv } from '../../config/env';
 import type { UpdateBrandingDto } from './settings.dto';
 
 export interface SettingsActorContext {
@@ -66,5 +67,28 @@ export class SettingsService {
 
       return nextValue;
     });
+  }
+
+  getMetaAppStatus(env: AppEnv = getEnv()) {
+    const metaAppIdConfigured = Boolean(env.META_APP_ID);
+    const metaAppSecretConfigured = Boolean(env.META_APP_SECRET);
+    const metaWebhookVerifyTokenConfigured = Boolean(env.META_WEBHOOK_VERIFY_TOKEN);
+    const metaEmbeddedSignupConfigIdConfigured = Boolean(env.META_EMBEDDED_SIGNUP_CONFIG_ID);
+    const metaOAuthRedirectUriConfigured = Boolean(env.META_OAUTH_REDIRECT_URI);
+
+    return {
+      architecture: 'OPTION_A_CENTRAL_APP',
+      metaAppIdConfigured,
+      metaAppSecretConfigured,
+      metaWebhookVerifyTokenConfigured,
+      metaEmbeddedSignupConfigIdConfigured,
+      metaOAuthRedirectUriConfigured,
+      metaGraphApiVersion: env.META_GRAPH_API_VERSION,
+      webhookCallbackUrl: `${env.APP_PUBLIC_URL.replace(/\/+$/, '')}${env.API_PREFIX}/webhooks/meta`,
+      readyForEmbeddedSignup:
+        metaAppIdConfigured && metaAppSecretConfigured && metaEmbeddedSignupConfigIdConfigured,
+      readyForLeadAdsAndInstagram:
+        metaAppIdConfigured && metaAppSecretConfigured && metaWebhookVerifyTokenConfigured,
+    };
   }
 }
