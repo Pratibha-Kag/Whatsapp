@@ -97,6 +97,30 @@ export const apiRequest = (url, options = {}) => {
   return request(method, url, body, rest);
 };
 
+export async function apiDownloadText(url, _retried = false) {
+  const normalizedUrl = url.startsWith('/') ? url : `/${url}`;
+  const headers = {};
+  if (inMemoryAccessToken) {
+    headers.Authorization = `Bearer ${inMemoryAccessToken}`;
+  }
+  const res = await fetch(`${API_BASE_URL}${normalizedUrl}`, {
+    method: 'GET',
+    credentials: 'include',
+    headers,
+  });
+  if (res.status === 401 && !_retried) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
+      return apiDownloadText(normalizedUrl, true);
+    }
+  }
+  if (!res.ok) {
+    const errPayload = await res.json().catch(() => null);
+    throw new Error(errPayload?.error?.message || `Download failed with status ${res.status}`);
+  }
+  return res.text();
+}
+
 const api = {
   get: async (url, options) => request('GET', url, undefined, options),
   post: async (url, data, options) => request('POST', url, data, options),

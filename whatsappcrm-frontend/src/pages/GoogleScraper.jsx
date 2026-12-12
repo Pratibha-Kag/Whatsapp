@@ -152,12 +152,14 @@ const ScraperSelect = ({ value, options, onChange, ariaLabel, className = '' }) 
 const GoogleScraper = () => {
     const {
         role,
+        user,
         selectedAccount,
         setSelectedAccount,
         customers,
         leads,
         contacts,
         addCrmLead,
+        fetchWallet,
         googleBusinessProfilesByCustomer,
         fetchGoogleBusinessProfile,
         connectGoogleBusiness,
@@ -169,7 +171,11 @@ const GoogleScraper = () => {
         updateExtractedBusinessStatus,
         scraperExecutionHistoryByCustomer,
         fetchGooglePlacesSearches,
+        pollGooglePlacesSearch,
         runGooglePlacesSearch,
+        fetchGoogleExtractedBusinesses,
+        importGoogleBusinessesToLeads,
+        exportGoogleBusinessesCsv,
         addScraperExecution,
     } = useAppStore();
 
@@ -178,20 +184,34 @@ const GoogleScraper = () => {
 
     // Scoped active customer resolution
     const [explicitCustomerId, setExplicitCustomerId] = useState('cust-001');
-    const activeCustomerId = resolveScopedCustomerId(role, selectedAccount, explicitCustomerId);
+    const activeCustomerId = resolveScopedCustomerId(role, selectedAccount, explicitCustomerId, user);
+    const pollTimerRef = useRef(null);
 
     const activeCustomer = useMemo(() => {
         return customers.find((c) => c.id === activeCustomerId) || customers[0] || { id: 'cust-001', companyName: 'Apex Digital Solutions' };
     }, [customers, activeCustomerId]);
 
     useEffect(() => {
+        if (!activeCustomerId || activeCustomerId === '__unassigned__' || activeCustomerId === 'All') return;
         fetchGoogleBusinessProfile(activeCustomerId).catch((err) => {
             toast.error(err?.message || 'Failed to load Google Business profile');
         });
         fetchGooglePlacesSearches(activeCustomerId).catch((err) => {
             toast.error(err?.message || 'Failed to load Google Places searches');
         });
-    }, [fetchGoogleBusinessProfile, fetchGooglePlacesSearches, activeCustomerId]);
+        fetchGoogleExtractedBusinesses(activeCustomerId).catch((err) => {
+            toast.error(err?.message || 'Failed to load extracted businesses');
+        });
+    }, [fetchGoogleBusinessProfile, fetchGooglePlacesSearches, fetchGoogleExtractedBusinesses, activeCustomerId]);
+
+    useEffect(() => {
+        return () => {
+            if (pollTimerRef.current) {
+                clearInterval(pollTimerRef.current);
+                pollTimerRef.current = null;
+            }
+        };
+    }, []);
 
     // Google Business profile state for active customer
     const businessProfile = useMemo(() => {
@@ -338,7 +358,7 @@ const GoogleScraper = () => {
         }, 700);
     };
 
-    // Scraper runner (calls backend POST /google-places/search in API mode)
+    // Scraper runner (calls backend POST /google-places/search + polls Go sidecar in API mode)
     const handleStartScraping = async () => {
         if (!keyword.trim()) {
             toast.error('Please enter a search keyword or business type.');
@@ -346,35 +366,78 @@ const GoogleScraper = () => {
         }
 
         if (isApiAuthEnabled()) {
+            if (pollTimerRef.current) {
+                clearInterval(pollTimerRef.current);
+                pollTimerRef.current = null;
+            }
             setIsScraping(true);
-            setScrapeProgress(30);
-            setScrapeStatusMessage(`Submitting Google Places search for "${keyword}" in ${city}, ${country}...`);
+            setScrapeProgress(20);
+            setScrapeStatusMessage(`Submitting Google Maps extraction for "${keyword}" in ${city}, ${country}...`);
             try {
                 const res = await runGooglePlacesSearch(activeCustomerId, {
                     keyword: keyword.trim(),
                     category: selectedCategory,
                     location: `${city}, ${country}`,
+                    depth: 5,
+                    extractEmails: true,
                 });
-                const results = Array.isArray(res?.results) ? res.results : [];
-                setScrapeProgress(100);
-                setKpiExtractedCount(results.length);
-                setKpiContactsCount(results.length);
-                if (results.length > 0) {
-                    addExtractedBusinesses(activeCustomerId, results);
+                const searchObj = res?.search || res;
+                if (!res?.configured || !searchObj?.id) {
+                    setScrapeProgress(0);
+                    setIsScraping(false);
+                    setScrapeStatusMessage('Go Scraper sidecar (GOOGLE_SCRAPER_URL) is not configured on backend.');
+                    toast.info('Configure GOOGLE_SCRAPER_URL=http://127.0.0.1:8080 in backend .env to run live extraction.');
+                    return;
                 }
-                if (res?.configured) {
-                    setScrapeStatusMessage(`Search queued (${results.length} results returned).`);
-                    toast.success(`Google Places search recorded for "${keyword}".`);
-                } else {
-                    setScrapeStatusMessage('Search recorded in database (Google Places API key not configured yet).');
-                    toast.info('Search recorded in PostgreSQL. Configure GOOGLE_PLACES_API_KEY in Phase 2 for live Places results.');
-                }
+
+                setScrapeProgress(35);
+                setScrapeStatusMessage(`Job queued (${searchObj.id.slice(0, 8)}). Waiting for Go scraper worker...`);
+
+                pollTimerRef.current = setInterval(async () => {
+                    try {
+                        const latest = await pollGooglePlacesSearch(searchObj.id, activeCustomerId);
+                        if (!latest) return;
+
+                        if (latest.status === 'Working') {
+                            setScrapeProgress(65);
+                            setScrapeStatusMessage('Go scraper is extracting Google Maps listings & contact details...');
+                        } else if (latest.status === 'Completed') {
+                            if (pollTimerRef.current) {
+                                clearInterval(pollTimerRef.current);
+                                pollTimerRef.current = null;
+                            }
+                            setScrapeProgress(100);
+                            setIsScraping(false);
+                            setScrapeStatusMessage(`Extraction complete! Saved ${latest.totalFound || 0} business listing(s) to PostgreSQL.`);
+                            await Promise.all([
+                                fetchGoogleExtractedBusinesses(activeCustomerId),
+                                fetchGooglePlacesSearches(activeCustomerId),
+                                fetchWallet?.(activeCustomerId).catch(() => {}),
+                            ]);
+                            toast.success(`Scraper finished: Extracted ${latest.totalFound || 0} business listing(s) for "${keyword}".`);
+                        } else if (latest.status === 'Failed') {
+                            if (pollTimerRef.current) {
+                                clearInterval(pollTimerRef.current);
+                                pollTimerRef.current = null;
+                            }
+                            setScrapeProgress(0);
+                            setIsScraping(false);
+                            setScrapeStatusMessage(latest.errorReason || 'Google Maps extraction failed.');
+                            await Promise.all([
+                                fetchGooglePlacesSearches(activeCustomerId),
+                                fetchWallet?.(activeCustomerId).catch(() => {}),
+                            ]);
+                            toast.error(latest.errorReason || 'Google Maps extraction failed (wallet refunded if charged).');
+                        }
+                    } catch {
+                        // keep polling on transient network hiccup
+                    }
+                }, 3000);
             } catch (err) {
                 setScrapeProgress(0);
+                setIsScraping(false);
                 setScrapeStatusMessage(err?.message || 'Google Places search failed');
                 toast.error(err?.message || 'Google Places search failed');
-            } finally {
-                setIsScraping(false);
             }
             return;
         }
@@ -482,9 +545,13 @@ const GoogleScraper = () => {
     };
 
     const handleStopScraping = () => {
+        if (pollTimerRef.current) {
+            clearInterval(pollTimerRef.current);
+            pollTimerRef.current = null;
+        }
         setIsScraping(false);
-        setScrapeStatusMessage('Extraction cancelled by user.');
-        toast.info('Scraper extraction stopped.');
+        setScrapeStatusMessage('Polling stopped by user.');
+        toast.info('Stopped tracking extraction progress.');
     };
 
     const handleResetFilters = () => {
@@ -555,7 +622,30 @@ const GoogleScraper = () => {
     };
 
     // Export selected or all visible to CSV
-    const handleExportCsv = () => {
+    const handleExportCsv = async () => {
+        if (isApiAuthEnabled()) {
+            try {
+                const csv = await exportGoogleBusinessesCsv(activeCustomerId);
+                if (!csv || csv.split('\n').length <= 1) {
+                    toast.error('No business records available to export.');
+                    return;
+                }
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `Google-Business-Export-${activeCustomerId}-${new Date().toISOString().slice(0, 10)}.csv`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                toast.success('Exported extracted business records to CSV.');
+            } catch (err) {
+                toast.error(err?.message || 'Failed to export CSV.');
+            }
+            return;
+        }
+
         const targets =
             selectedBusinessIds.size > 0
                 ? extractedList.filter((b) => selectedBusinessIds.has(b.id))
@@ -606,11 +696,36 @@ const GoogleScraper = () => {
     };
 
     // CRM Lead Import & Duplicate Check Flow
-    const handleStartImportToCrm = () => {
+    const handleStartImportToCrm = async () => {
         const targets = extractedList.filter((b) => selectedBusinessIds.has(b.id));
 
         if (targets.length === 0) {
             toast.error('Please select at least one business record to import.');
+            return;
+        }
+
+        if (isApiAuthEnabled()) {
+            try {
+                const summary = await importGoogleBusinessesToLeads(
+                    activeCustomerId,
+                    targets.map((b) => b.id),
+                    'skip'
+                );
+                setSelectedBusinessIds(new Set());
+                setImportSummaryResult({
+                    total: targets.length,
+                    imported: (summary?.imported || 0) + (summary?.updated || 0),
+                    duplicates: summary?.duplicates || 0,
+                });
+                toast.success(
+                    `Imported ${summary?.imported || 0} lead(s)` +
+                    (summary?.skippedNoPhone ? `, skipped ${summary.skippedNoPhone} without phone` : '') +
+                    (summary?.duplicates ? `, ${summary.duplicates} duplicate(s)` : '') +
+                    '.'
+                );
+            } catch (err) {
+                toast.error(err?.message || 'Failed to import businesses into CRM Leads.');
+            }
             return;
         }
 
@@ -715,11 +830,20 @@ const GoogleScraper = () => {
         }
     };
 
-    const handleDeleteSelected = () => {
+    const handleDeleteSelected = async () => {
         if (selectedBusinessIds.size === 0) return;
-        selectedBusinessIds.forEach((id) => deleteExtractedBusiness(activeCustomerId, id));
-        setSelectedBusinessIds(new Set());
-        toast.info('Deleted selected business records.');
+        const ids = Array.from(selectedBusinessIds);
+        try {
+            if (isApiAuthEnabled()) {
+                await deleteExtractedBusiness(activeCustomerId, ids);
+            } else {
+                ids.forEach((id) => deleteExtractedBusiness(activeCustomerId, id));
+            }
+            setSelectedBusinessIds(new Set());
+            toast.info('Deleted selected business records.');
+        } catch (err) {
+            toast.error(err?.message || 'Failed to delete selected records.');
+        }
     };
 
     return (
@@ -783,9 +907,9 @@ const GoogleScraper = () => {
                     )}
 
                     {isApiAuthEnabled() ? (
-                        <div className="flex items-center gap-1.5 bg-amber-100/90 text-amber-800 border border-amber-300 px-3 py-1.5 rounded-xl text-xs font-bold shadow-sm shrink-0">
-                            <Clock className="w-3.5 h-3.5 shrink-0" />
-                            <span>On Hold &bull; Client Repo Pending</span>
+                        <div className="flex items-center gap-1.5 bg-emerald-100/90 text-emerald-800 border border-emerald-300 px-3 py-1.5 rounded-xl text-xs font-bold shadow-sm shrink-0">
+                            <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse shrink-0" />
+                            <span>Live Sidecar API</span>
                         </div>
                     ) : (
                         <div className="flex items-center gap-1.5 bg-emerald-100/90 text-emerald-800 border border-emerald-300 px-3 py-1.5 rounded-xl text-xs font-bold shadow-sm shrink-0">
@@ -796,36 +920,8 @@ const GoogleScraper = () => {
                 </div>
             </div>
 
-            {isApiAuthEnabled() ? (
-                <div className="bg-white/80 backdrop-blur-md border border-[#BAE3FF]/80 rounded-2xl p-6 sm:p-8 shadow-sm text-[#182B36] space-y-4">
-                    <div className="flex items-start gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 border border-amber-200 flex items-center justify-center shrink-0">
-                            <Info className="w-5 h-5" />
-                        </div>
-                        <div className="space-y-1.5">
-                            <h2 className="text-base sm:text-lg font-bold text-[#182B36]">
-                                Google Business Integration On Hold
-                            </h2>
-                            <p className="text-xs sm:text-sm text-[#486581] leading-relaxed max-w-2xl">
-                                This module is preserved in the sidebar and kept on hold pending the client&apos;s existing Google Business repository. No Google Places API scraping or simulated lead extraction runs in this phase.
-                            </p>
-                        </div>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-xs">
-                        <div className="p-3 rounded-xl bg-[#EEF7FE]/70 border border-[#BAE3FF]/70">
-                            <span className="font-bold text-[#0085F5] block mb-0.5">Active Lead Sources</span>
-                            <span className="text-[#486581]">Use Meta Ads, Google Ads, Google Sheets &amp; External Software API in Integrations.</span>
-                        </div>
-                        <div className="p-3 rounded-xl bg-[#EEF7FE]/70 border border-[#BAE3FF]/70">
-                            <span className="font-bold text-[#0085F5] block mb-0.5">Integration Status</span>
-                            <span className="text-[#486581]">Awaiting client&apos;s existing repository for Phase 2 hookup.</span>
-                        </div>
-                        <div className="p-3 rounded-xl bg-[#EEF7FE]/70 border border-[#BAE3FF]/70">
-                            <span className="font-bold text-[#0085F5] block mb-0.5">Compliance</span>
-                            <span className="text-[#486581]">CRM opt-in logging &amp; workspace tenant isolation ready.</span>
-                        </div>
-                    </div>
-                </div>
+            {false ? (
+                <div />
             ) : (
                 <>
             {/* Compact Simulation Notice with audit-preserved F3 Specification Report */}

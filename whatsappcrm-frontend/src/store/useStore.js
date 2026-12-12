@@ -24,7 +24,7 @@ import {
 import { DEFAULT_BRANDING, applyBrandingCssVars } from '../lib/brandingUtils'
 import { normalizeLeadSourcesAndHandoff } from '../lib/leadSourceUtils'
 import { normalizePhoneToE164, detectDuplicateLead } from '../lib/crmUtils'
-import api, { apiRequest, clearAccessToken, isApiAuthEnabled } from '../services/api'
+import api, { apiDownloadText, apiRequest, clearAccessToken, isApiAuthEnabled } from '../services/api'
 import { disconnectSocketClient } from '../services/socket'
 
 // Maps backend/mock role enum -> frontend display role string (strict 3 active roles)
@@ -3213,7 +3213,16 @@ const useAppStore = create((set, get) => {
                 ? `?customerId=${encodeURIComponent(resolvedTenant)}`
                 : '';
             const res = await apiRequest(`/google-places/searches${query}`);
-            const searches = Array.isArray(res?.data) ? res.data : [];
+            const rawSearches = Array.isArray(res?.data) ? res.data : [];
+            const searches = rawSearches.map((s) => ({
+                ...s,
+                successful: s.totalFound ?? 0,
+                failed: s.status === 'Failed' ? 1 : 0,
+                startedAt: s.createdAt ? new Date(s.createdAt).toLocaleString() : '',
+                duration: s.completedAt && s.createdAt
+                    ? `${Math.max(1, Math.round((new Date(s.completedAt).getTime() - new Date(s.createdAt).getTime()) / 1000))}s`
+                    : (s.status === 'Queued' || s.status === 'Working' ? 'Running...' : '—'),
+            }));
             if (resolvedTenant) {
                 set((state) => ({
                     scraperExecutionHistoryByCustomer: {
@@ -3223,6 +3232,16 @@ const useAppStore = create((set, get) => {
                 }));
             }
             return searches;
+        },
+
+        pollGooglePlacesSearch: async (searchId, customerId = null) => {
+            if (!isApiAuthEnabled() || !searchId) return null;
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                : '';
+            const res = await apiRequest(`/google-places/searches/${encodeURIComponent(searchId)}${query}`);
+            return res?.data || null;
         },
 
         runGooglePlacesSearch: async (customerId, payload) => {
@@ -3236,11 +3255,20 @@ const useAppStore = create((set, get) => {
                     keyword: payload.keyword,
                     ...(payload.category ? { category: payload.category } : {}),
                     ...(payload.location ? { location: payload.location } : {}),
+                    ...(payload.depth ? { depth: Number(payload.depth) } : {}),
+                    ...(payload.extractEmails !== undefined ? { extractEmails: Boolean(payload.extractEmails) } : {}),
                 },
             });
             const created = res?.data;
-            const searchRecord = created?.search || created;
-            if (searchRecord && customerId) {
+            const raw = created?.search || created;
+            if (raw && customerId) {
+                const searchRecord = {
+                    ...raw,
+                    successful: raw.totalFound ?? 0,
+                    failed: 0,
+                    startedAt: raw.createdAt ? new Date(raw.createdAt).toLocaleString() : new Date().toLocaleString(),
+                    duration: 'Running...',
+                };
                 set((state) => ({
                     scraperExecutionHistoryByCustomer: {
                         ...state.scraperExecutionHistoryByCustomer,
@@ -3249,6 +3277,66 @@ const useAppStore = create((set, get) => {
                 }));
             }
             return created;
+        },
+
+        fetchGoogleExtractedBusinesses: async (customerId = null, params = {}) => {
+            if (!isApiAuthEnabled()) return [];
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            if (!resolvedTenant || resolvedTenant === 'All' || resolvedTenant === 'platform') return [];
+            const searchParams = new URLSearchParams();
+            searchParams.set('customerId', resolvedTenant);
+            searchParams.set('limit', String(params.limit || 100));
+            if (params.searchId) searchParams.set('searchId', params.searchId);
+            const res = await apiRequest(`/google-places/businesses?${searchParams.toString()}`);
+            const items = (Array.isArray(res?.data?.items) ? res.data.items : []).map((b) => ({
+                ...b,
+                extractedAt: b.extractedAt ? new Date(b.extractedAt).toLocaleString() : '',
+            }));
+            set((state) => ({
+                extractedBusinessesByCustomer: {
+                    ...state.extractedBusinessesByCustomer,
+                    [resolvedTenant]: items,
+                },
+            }));
+            return items;
+        },
+
+        importGoogleBusinessesToLeads: async (customerId, businessIds, duplicateStrategy = 'skip') => {
+            if (!isApiAuthEnabled()) return null;
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                : '';
+            const res = await apiRequest(`/google-places/businesses/import${query}`, {
+                method: 'POST',
+                body: {
+                    businessIds,
+                    duplicateStrategy,
+                },
+            });
+            const summary = res?.data || { imported: 0, updated: 0, skippedNoPhone: 0, duplicates: 0, failed: 0 };
+            if ((summary.imported > 0 || summary.updated > 0) && resolvedTenant) {
+                const idSet = new Set(businessIds);
+                set((state) => ({
+                    extractedBusinessesByCustomer: {
+                        ...state.extractedBusinessesByCustomer,
+                        [resolvedTenant]: (state.extractedBusinessesByCustomer[resolvedTenant] || []).map((item) =>
+                            idSet.has(item.id) && item.phone ? { ...item, status: 'Imported' } : item
+                        ),
+                    },
+                }));
+                get().fetchLeads().catch(() => {});
+            }
+            return summary;
+        },
+
+        exportGoogleBusinessesCsv: async (customerId) => {
+            if (!isApiAuthEnabled()) return '';
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                : '';
+            return apiDownloadText(`/google-places/businesses/export${query}`);
         },
 
         updateGoogleBusinessProfile: async (customerId, updates) => {
@@ -3425,10 +3513,31 @@ const useAppStore = create((set, get) => {
             });
         },
 
-        deleteExtractedBusiness: (customerId, businessId) => {
+        deleteExtractedBusiness: async (customerId, businessIdOrIds) => {
+            const ids = Array.isArray(businessIdOrIds) ? businessIdOrIds : [businessIdOrIds];
+            if (isApiAuthEnabled()) {
+                const query = customerId && customerId !== 'All' && customerId !== 'platform'
+                    ? `?customerId=${encodeURIComponent(customerId)}`
+                    : '';
+                await apiRequest(`/google-places/businesses${query}`, {
+                    method: 'DELETE',
+                    body: { ids },
+                });
+                const idSet = new Set(ids);
+                set((state) => ({
+                    extractedBusinessesByCustomer: {
+                        ...state.extractedBusinessesByCustomer,
+                        [customerId]: (state.extractedBusinessesByCustomer[customerId] || []).filter(
+                            (b) => !idSet.has(b.id)
+                        ),
+                    },
+                }));
+                return;
+            }
+            const idSet = new Set(ids);
             set((state) => {
                 const currentList = state.extractedBusinessesByCustomer[customerId] || [];
-                const nextList = currentList.filter((b) => b.id !== businessId);
+                const nextList = currentList.filter((b) => !idSet.has(b.id));
                 const nextMap = {
                     ...state.extractedBusinessesByCustomer,
                     [customerId]: nextList,
