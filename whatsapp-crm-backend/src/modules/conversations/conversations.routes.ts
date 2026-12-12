@@ -4,6 +4,7 @@ import { getPrismaClient } from '../../config/database';
 import { getEnv, type AppEnv } from '../../config/env';
 import { createAuthenticateJwt } from '../../middleware/authenticateJwt';
 import { enforceTenantScope } from '../../middleware/enforceTenantScope';
+import { createRateLimiter } from '../../middleware/rateLimit';
 import { ConversationsController } from './conversations.controller';
 import { ConversationsService } from './conversations.service';
 
@@ -21,6 +22,13 @@ export function createConversationsRouter(
   const controller = new ConversationsController(conversationsService);
   const authenticate = createAuthenticateJwt(env);
 
+  const outboundMessageLimiter = createRateLimiter({
+    name: 'outbound-message-send',
+    windowMs: 60_000,
+    max: 120,
+    env,
+  });
+
   const router = Router();
   router.use(authenticate, enforceTenantScope());
 
@@ -28,7 +36,7 @@ export function createConversationsRouter(
   router.post('/', asyncHandler(controller.create));
   router.patch('/:id', asyncHandler(controller.update));
   router.get('/:id/messages', asyncHandler(controller.listMessages));
-  router.post('/:id/messages', asyncHandler(controller.sendMessage));
+  router.post('/:id/messages', outboundMessageLimiter, asyncHandler(controller.sendMessage));
 
   return router;
 }
@@ -40,9 +48,16 @@ export function createMessagesRouter(options: CreateConversationsRouterOptions =
   const controller = new ConversationsController(conversationsService);
   const authenticate = createAuthenticateJwt(env);
 
+  const retryMessageLimiter = createRateLimiter({
+    name: 'outbound-message-retry',
+    windowMs: 60_000,
+    max: 60,
+    env,
+  });
+
   const router = Router();
   router.use(authenticate, enforceTenantScope());
-  router.post('/:id/retry', asyncHandler(controller.retryMessage));
+  router.post('/:id/retry', retryMessageLimiter, asyncHandler(controller.retryMessage));
 
   return router;
 }

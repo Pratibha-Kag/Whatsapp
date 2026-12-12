@@ -40,6 +40,26 @@ export interface SendDirectWhatsAppResult {
   walletDeducted?: number;
 }
 
+export interface DispatchQueuedOptions {
+  isFinalAttempt?: boolean;
+}
+
+const RETRYABLE_META_ERROR_CODES = new Set([1, 2, 4, 17, 613, 130429, 131048, 131056]);
+
+export function isRetryableMetaError(err: unknown): boolean {
+  if (err instanceof MetaGraphError) {
+    if (err.statusCode === 429 || err.statusCode >= 500) {
+      return true;
+    }
+    if (err.metaCode !== undefined && RETRYABLE_META_ERROR_CODES.has(err.metaCode)) {
+      return true;
+    }
+    return false;
+  }
+  // Network errors, DNS failures, timeouts, AbortError, etc. are retryable
+  return true;
+}
+
 export class WhatsAppDispatchService {
   constructor(
     private readonly getPrisma: () => PrismaClient = getPrismaClient,
@@ -80,7 +100,44 @@ export class WhatsAppDispatchService {
     return null;
   }
 
-  async dispatchQueuedMessage(messageId: string): Promise<void> {
+  private async handleMetaTokenRevoked(
+    customerId: string,
+    channelAccountId: string
+  ): Promise<void> {
+    const prisma = this.getPrisma();
+    await prisma.channelAccount
+      .update({
+        where: { id: channelAccountId },
+        data: { status: 'disconnected' },
+      })
+      .catch(() => {});
+    if (
+      typeof (prisma as unknown as { notification?: { create?: unknown } }).notification?.create ===
+      'function'
+    ) {
+      await prisma.notification
+        .create({
+          data: {
+            customerId,
+            targetRole: 'CUSTOMER_ADMIN',
+            title: 'WhatsApp Reconnection Required',
+            message:
+              'Your Meta WhatsApp access token expired or was revoked (Error 190). Please reconnect.',
+            type: 'warning',
+          },
+        })
+        .catch(() => {});
+    }
+    realtimeEmitter.emitToTenant(customerId, 'channel:disconnected', {
+      channelAccountId,
+      reason: 'META_TOKEN_EXPIRED',
+    });
+  }
+
+  async dispatchQueuedMessage(
+    messageId: string,
+    options: DispatchQueuedOptions = {}
+  ): Promise<void> {
     const prisma = this.getPrisma();
     const msg = await prisma.message.findUnique({
       where: { id: messageId },
@@ -114,11 +171,13 @@ export class WhatsAppDispatchService {
 
     const pricingCategory: PricingCategory =
       msg.messageType === 'template' ? 'Utility' : 'Service';
+    const chargeKey = `wa_msg_${msg.id}`;
 
     const deduction = await this.walletService.deductForMessage({
       customerId: msg.customerId,
       category: pricingCategory,
       quantity: 1,
+      idempotencyKey: chargeKey,
       note: `Outbound WhatsApp message (${msg.id})`,
     });
 
@@ -157,36 +216,37 @@ export class WhatsAppDispatchService {
       realtimeEmitter.emitToTenant(msg.customerId, 'conversation:message', updated);
     } catch (err) {
       if (err instanceof MetaGraphError && (err.metaCode === 190 || err.statusCode === 401)) {
-        await prisma.channelAccount
-          .update({
-            where: { id: creds.channelAccountId },
-            data: { status: 'disconnected' },
-          })
-          .catch(() => {});
-        if (typeof (prisma as unknown as { notification?: { create?: unknown } }).notification?.create === 'function') {
-          await prisma.notification
-            .create({
-              data: {
-                customerId: msg.customerId,
-                targetRole: 'CUSTOMER_ADMIN',
-                title: 'WhatsApp Reconnection Required',
-                message: 'Your Meta WhatsApp access token expired or was revoked (Error 190). Please reconnect.',
-                type: 'warning',
-              },
-            })
-            .catch(() => {});
-        }
-        realtimeEmitter.emitToTenant(msg.customerId, 'channel:disconnected', {
-          channelAccountId: creds.channelAccountId,
-          reason: 'META_TOKEN_EXPIRED',
-        });
+        await this.handleMetaTokenRevoked(msg.customerId, creds.channelAccountId);
       }
+
       const reason =
         err instanceof MetaGraphError
           ? err.message
           : err instanceof Error
           ? err.message
           : 'Failed to send WhatsApp message';
+
+      if (isRetryableMetaError(err) && !options.isFinalAttempt) {
+        // Keep status as 'queued' and rethrow so BullMQ retries with backoff without double-charging
+        throw err;
+      }
+
+      // Permanent failure or final retry exhausted: refund wallet deduction idempotently
+      if (
+        deduction.deducted > 0 &&
+        typeof this.walletService.refundMessageDeduction === 'function'
+      ) {
+        await this.walletService
+          .refundMessageDeduction({
+            customerId: msg.customerId,
+            idempotencyKey: chargeKey,
+            amount: deduction.deducted,
+            category: pricingCategory,
+            note: `Refund for failed outbound WhatsApp message (${msg.id})`,
+          })
+          .catch(() => {});
+      }
+
       await failMessage(reason);
     }
   }
@@ -278,12 +338,14 @@ export class WhatsAppDispatchService {
 
     const category: PricingCategory =
       params.pricingCategory ?? (params.type === 'template' ? 'Marketing' : 'Service');
+    const chargeKey = `wa_msg_${msgRecord.id}`;
 
     const deduction = await this.walletService.deductForMessage({
       customerId: params.customerId,
       category,
       quantity: 1,
       campaignId: params.campaignId ?? null,
+      idempotencyKey: chargeKey,
       note: params.note ?? `WhatsApp ${params.type} message to ${normalizedPhone}`,
     });
 
@@ -328,6 +390,26 @@ export class WhatsAppDispatchService {
         walletDeducted: deduction.deducted,
       };
     } catch (err) {
+      if (err instanceof MetaGraphError && (err.metaCode === 190 || err.statusCode === 401)) {
+        await this.handleMetaTokenRevoked(params.customerId, creds.channelAccountId);
+      }
+
+      if (
+        deduction.deducted > 0 &&
+        typeof this.walletService.refundMessageDeduction === 'function'
+      ) {
+        await this.walletService
+          .refundMessageDeduction({
+            customerId: params.customerId,
+            idempotencyKey: chargeKey,
+            amount: deduction.deducted,
+            category,
+            campaignId: params.campaignId ?? null,
+            note: `Refund for failed WhatsApp ${params.type} message (${msgRecord.id})`,
+          })
+          .catch(() => {});
+      }
+
       const reason =
         err instanceof MetaGraphError
           ? err.message
@@ -343,7 +425,7 @@ export class WhatsAppDispatchService {
         ok: false,
         messageId: msgRecord.id,
         errorReason: reason,
-        walletDeducted: deduction.deducted,
+        walletDeducted: 0,
       };
     }
   }

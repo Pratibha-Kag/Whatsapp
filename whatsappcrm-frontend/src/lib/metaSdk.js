@@ -1,6 +1,8 @@
-const META_APP_ID = import.meta.env.VITE_META_APP_ID || '';
-const META_EMBEDDED_SIGNUP_CONFIG_ID = import.meta.env.VITE_META_EMBEDDED_SIGNUP_CONFIG_ID || '';
-const META_GRAPH_VERSION = import.meta.env.VITE_META_GRAPH_API_VERSION || 'v21.0';
+const META_APP_ID = String(import.meta.env.VITE_META_APP_ID || '').trim();
+const META_EMBEDDED_SIGNUP_CONFIG_ID = String(
+    import.meta.env.VITE_META_EMBEDDED_SIGNUP_CONFIG_ID || ''
+).trim();
+const META_GRAPH_VERSION = String(import.meta.env.VITE_META_GRAPH_API_VERSION || 'v21.0').trim();
 
 let sdkPromise = null;
 
@@ -69,17 +71,34 @@ export async function launchWhatsAppEmbeddedSignup() {
 
     return new Promise((resolve, reject) => {
         let sessionInfo = {};
+        let signupError = null;
+        let signupCancelled = false;
 
         const onMessage = (event) => {
             if (!String(event.origin || '').endsWith('facebook.com')) return;
             try {
                 const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-                if (data?.type === 'WA_EMBEDDED_SIGNUP' && data?.event === 'FINISH') {
-                    sessionInfo = {
-                        wabaId: data?.data?.waba_id || undefined,
-                        phoneNumberId: data?.data?.phone_number_id || undefined,
-                        businessPortfolioId: data?.data?.business_id || undefined,
-                    };
+                if (data?.type !== 'WA_EMBEDDED_SIGNUP') return;
+
+                if (
+                    data?.event === 'FINISH' ||
+                    data?.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING'
+                ) {
+                    const nextInfo = {};
+                    if (data?.data?.waba_id) nextInfo.wabaId = String(data.data.waba_id);
+                    if (data?.data?.phone_number_id) {
+                        nextInfo.phoneNumberId = String(data.data.phone_number_id);
+                    }
+                    if (data?.data?.business_id) {
+                        nextInfo.businessPortfolioId = String(data.data.business_id);
+                    }
+                    sessionInfo = nextInfo;
+                } else if (data?.event === 'CANCEL') {
+                    signupCancelled = true;
+                } else if (data?.event === 'ERROR') {
+                    signupError =
+                        data?.data?.error_message ||
+                        'Meta Embedded Signup reported an onboarding error.';
                 }
             } catch {
                 // Ignore unrelated cross-window messages
@@ -93,7 +112,19 @@ export async function launchWhatsAppEmbeddedSignup() {
                 window.removeEventListener('message', onMessage);
                 const code = response?.authResponse?.code;
                 if (!code) {
-                    reject(new Error('Meta Embedded Signup was cancelled or did not return an authorization code.'));
+                    if (signupError) {
+                        reject(new Error(signupError));
+                        return;
+                    }
+                    if (signupCancelled) {
+                        reject(new Error('Meta Embedded Signup was cancelled before completion.'));
+                        return;
+                    }
+                    reject(
+                        new Error(
+                            'Meta Embedded Signup was cancelled or did not return an authorization code.'
+                        )
+                    );
                     return;
                 }
                 resolve({
@@ -107,6 +138,7 @@ export async function launchWhatsAppEmbeddedSignup() {
                 override_default_response_type: true,
                 extras: {
                     setup: {},
+                    featureType: 'whatsapp_business_app_onboarding',
                     version: 'v4',
                     sessionInfoVersion: '3',
                 },

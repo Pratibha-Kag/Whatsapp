@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
-import type { PrismaClient } from '@prisma/client';
-import { ForbiddenError, UnauthorizedError } from '../../common/errors/AppError';
+import type { Prisma, PrismaClient } from '@prisma/client';
+import { z } from 'zod';
+import { BadRequestError, ForbiddenError, UnauthorizedError } from '../../common/errors/AppError';
 import { getPrismaClient } from '../../config/database';
 import { getEnv, type AppEnv } from '../../config/env';
+import { enqueueMetaWebhookEventJob } from '../../queues';
 import { realtimeEmitter } from '../../realtime/socket';
 
 export interface InboundMessageHookPayload {
@@ -65,6 +67,55 @@ interface MetaWebhookPayload {
 const OPT_OUT_KEYWORDS = new Set(['STOP', 'UNSUBSCRIBE', 'OPTOUT', 'OPT OUT']);
 const OPT_IN_KEYWORDS = new Set(['START', 'UNSTOP', 'SUBSCRIBE']);
 
+const metaWebhookEnvelopeSchema = z
+  .object({
+    object: z.string().trim().min(1),
+    entry: z
+      .array(
+        z
+          .object({
+            id: z.string().optional(),
+            changes: z
+              .array(
+                z
+                  .object({
+                    field: z.string().optional(),
+                    value: z.record(z.string(), z.unknown()).optional(),
+                  })
+                  .passthrough()
+              )
+              .optional(),
+          })
+          .passthrough()
+      )
+      .optional(),
+  })
+  .passthrough();
+
+const ALLOWED_PREVIOUS_MESSAGE_STATUSES: Record<
+  'sent' | 'delivered' | 'read' | 'failed',
+  Array<'queued' | 'sent' | 'delivered' | 'read' | 'failed'>
+> = {
+  sent: ['queued'],
+  delivered: ['queued', 'sent'],
+  read: ['queued', 'sent', 'delivered'],
+  failed: ['queued', 'sent'],
+};
+
+const ALLOWED_PREVIOUS_RECIPIENT_STATUSES: Record<
+  'Sent' | 'Delivered' | 'Read' | 'Failed',
+  Array<'Pending' | 'Sent' | 'Delivered' | 'Read' | 'Failed'>
+> = {
+  Sent: ['Pending'],
+  Delivered: ['Pending', 'Sent'],
+  Read: ['Pending', 'Sent', 'Delivered'],
+  Failed: ['Pending', 'Sent'],
+};
+
+function isPrismaUniqueConstraintError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'P2002';
+}
+
 export class WebhooksService {
   private onInboundMessage?: (payload: InboundMessageHookPayload) => Promise<void>;
   private onMetaLeadGen?: (payload: MetaLeadGenHookPayload) => Promise<void>;
@@ -113,13 +164,25 @@ export class WebhooksService {
     return challenge;
   }
 
-  verifySignature(rawBody: Buffer | string, signatureHeader: string | undefined): void {
+  verifySignature(
+    rawBody: Buffer | string | undefined,
+    signatureHeader: string | undefined
+  ): void {
     const secret = this.env.META_APP_SECRET;
     if (!secret) {
       if (this.env.NODE_ENV === 'production') {
         throw new ForbiddenError('META_APP_SECRET is not configured');
       }
       return;
+    }
+
+    if (
+      rawBody === undefined ||
+      rawBody === null ||
+      (typeof rawBody === 'string' && rawBody.length === 0) ||
+      (Buffer.isBuffer(rawBody) && rawBody.length === 0)
+    ) {
+      throw new UnauthorizedError('Missing raw request body for webhook signature verification');
     }
 
     if (!signatureHeader || !signatureHeader.startsWith('sha256=')) {
@@ -137,6 +200,165 @@ export class WebhooksService {
       !crypto.timingSafeEqual(expectedBuf, providedBuf)
     ) {
       throw new UnauthorizedError('Invalid X-Hub-Signature-256 signature');
+    }
+  }
+
+  validateWebhookEnvelope(payload: unknown): MetaWebhookPayload {
+    const parsed = metaWebhookEnvelopeSchema.safeParse(payload);
+    if (!parsed.success) {
+      throw new BadRequestError('Invalid Meta webhook payload envelope');
+    }
+    return parsed.data as MetaWebhookPayload;
+  }
+
+  async ingestMetaWebhook(rawBody: Buffer | string | undefined, payload: unknown) {
+    const validated = this.validateWebhookEnvelope(payload);
+    const prisma = this.getPrisma();
+
+    const hasEventModel =
+      typeof (prisma as unknown as { metaWebhookEvent?: { create?: unknown } }).metaWebhookEvent
+        ?.create === 'function';
+
+    if (!hasEventModel) {
+      return this.processMetaWebhook(validated);
+    }
+
+    const hashSource =
+      rawBody !== undefined
+        ? rawBody
+        : Buffer.from(JSON.stringify(validated), 'utf8');
+    const idempotencyKey = crypto.createHash('sha256').update(hashSource).digest('hex');
+
+    const firstEntry = validated.entry?.[0];
+    const firstChange = firstEntry?.changes?.[0];
+    const phoneNumberId = firstChange?.value?.metadata?.phone_number_id ?? null;
+
+    let customerId: string | null = null;
+    if (phoneNumberId) {
+      const channelAccount = await prisma.channelAccount.findFirst({
+        where: { phoneNumberId, channelType: 'WhatsApp', status: 'connected' },
+        orderBy: { updatedAt: 'desc' },
+        select: { customerId: true },
+      });
+      customerId = channelAccount?.customerId ?? null;
+    }
+
+    let eventRecord: { id: string };
+    try {
+      eventRecord = await prisma.metaWebhookEvent.create({
+        data: {
+          idempotencyKey,
+          objectType: validated.object || 'unknown',
+          entryId: firstEntry?.id ?? null,
+          phoneNumberId,
+          customerId,
+          payload: validated as unknown as Prisma.InputJsonValue,
+          status: 'received',
+        },
+        select: { id: true },
+      });
+    } catch (err) {
+      if (isPrismaUniqueConstraintError(err)) {
+        const existing = await prisma.metaWebhookEvent.findUnique({
+          where: { idempotencyKey },
+          select: { id: true, status: true },
+        });
+        return {
+          received: true,
+          duplicate: true,
+          eventId: existing?.id ?? null,
+          queued: false,
+        };
+      }
+      // Do NOT acknowledge 200 if persistence fails
+      throw err;
+    }
+
+    const enqueueRes = await enqueueMetaWebhookEventJob({ eventId: eventRecord.id });
+
+    if (enqueueRes.inlineFallback) {
+      const result = await this.processPersistedWebhookEvent(eventRecord.id);
+      return {
+        ...result,
+        duplicate: false,
+        eventId: eventRecord.id,
+        queued: false,
+      };
+    }
+
+    await prisma.metaWebhookEvent
+      .update({
+        where: { id: eventRecord.id },
+        data: { status: 'queued' },
+      })
+      .catch(() => {});
+
+    return {
+      received: true,
+      duplicate: false,
+      eventId: eventRecord.id,
+      queued: true,
+    };
+  }
+
+  async processPersistedWebhookEvent(eventId: string) {
+    const prisma = this.getPrisma();
+    const event = await prisma.metaWebhookEvent.findUnique({
+      where: { id: eventId },
+    });
+
+    if (!event) {
+      return {
+        received: true,
+        processedMessages: 0,
+        processedStatuses: 0,
+        processedLeadGen: 0,
+        processedComments: 0,
+      };
+    }
+
+    if (event.status === 'processed') {
+      return {
+        received: true,
+        duplicate: true,
+        processedMessages: 0,
+        processedStatuses: 0,
+        processedLeadGen: 0,
+        processedComments: 0,
+      };
+    }
+
+    await prisma.metaWebhookEvent.update({
+      where: { id: event.id },
+      data: {
+        status: 'processing',
+        attempts: { increment: 1 },
+      },
+    });
+
+    try {
+      const result = await this.processMetaWebhook(event.payload as MetaWebhookPayload);
+      await prisma.metaWebhookEvent.update({
+        where: { id: event.id },
+        data: {
+          status: 'processed',
+          processedAt: new Date(),
+          lastError: null,
+        },
+      });
+      return result;
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      await prisma.metaWebhookEvent
+        .update({
+          where: { id: event.id },
+          data: {
+            status: 'failed',
+            lastError: errorMsg.slice(0, 1000),
+          },
+        })
+        .catch(() => {});
+      throw err;
     }
   }
 
@@ -248,17 +470,25 @@ export class WebhooksService {
                 .catch(() => {});
             }
 
-            const createdMsg = await prisma.message.create({
-              data: {
-                customerId: channelAccount.customerId,
-                conversationId: conversation.id,
-                senderType: 'Customer',
-                externalMessageId: msg.id,
-                messageType: msg.type === 'image' || msg.type === 'document' ? msg.type : 'text',
-                body: bodyText,
-                status: 'delivered',
-              },
-            });
+            let createdMsg;
+            try {
+              createdMsg = await prisma.message.create({
+                data: {
+                  customerId: channelAccount.customerId,
+                  conversationId: conversation.id,
+                  senderType: 'Customer',
+                  externalMessageId: msg.id,
+                  messageType: msg.type === 'image' || msg.type === 'document' ? msg.type : 'text',
+                  body: bodyText,
+                  status: 'delivered',
+                },
+              });
+            } catch (err) {
+              if (isPrismaUniqueConstraintError(err)) {
+                continue;
+              }
+              throw err;
+            }
 
             realtimeEmitter.emitToTenant(
               channelAccount.customerId,
@@ -292,16 +522,23 @@ export class WebhooksService {
           }
         }
 
-        if (Array.isArray(value.statuses)) {
+        if (channelAccount && Array.isArray(value.statuses)) {
           for (const st of value.statuses) {
             if (!st.id || !st.status) continue;
             if (!['sent', 'delivered', 'read', 'failed'].includes(st.status)) continue;
 
-            await prisma.message.updateMany({
-              where: { externalMessageId: st.id },
+            const nextStatus = st.status as 'sent' | 'delivered' | 'read' | 'failed';
+            const allowedPrevMsgStatuses = ALLOWED_PREVIOUS_MESSAGE_STATUSES[nextStatus];
+
+            const msgUpdate = await prisma.message.updateMany({
+              where: {
+                customerId: channelAccount.customerId,
+                externalMessageId: st.id,
+                status: { in: allowedPrevMsgStatuses },
+              },
               data: {
-                status: st.status as 'sent' | 'delivered' | 'read' | 'failed',
-                ...(st.status === 'failed' && st.errors?.[0]?.title
+                status: nextStatus,
+                ...(nextStatus === 'failed' && st.errors?.[0]?.title
                   ? { errorReason: st.errors[0].title.slice(0, 255) }
                   : {}),
               },
@@ -312,21 +549,28 @@ export class WebhooksService {
               'object'
             ) {
               const recipientStatus =
-                st.status === 'read'
+                nextStatus === 'read'
                   ? 'Read'
-                  : st.status === 'delivered'
+                  : nextStatus === 'delivered'
                   ? 'Delivered'
-                  : st.status === 'failed'
+                  : nextStatus === 'failed'
                   ? 'Failed'
                   : 'Sent';
+              const allowedPrevRecipientStatuses =
+                ALLOWED_PREVIOUS_RECIPIENT_STATUSES[recipientStatus];
+
               await prisma.campaignRecipient
                 .updateMany({
-                  where: { externalMessageId: st.id },
+                  where: {
+                    customerId: channelAccount.customerId,
+                    externalMessageId: st.id,
+                    status: { in: allowedPrevRecipientStatuses },
+                  },
                   data: {
                     status: recipientStatus,
-                    ...(st.status === 'delivered' ? { deliveredAt: new Date() } : {}),
-                    ...(st.status === 'read' ? { readAt: new Date() } : {}),
-                    ...(st.status === 'failed' && st.errors?.[0]?.title
+                    ...(nextStatus === 'delivered' ? { deliveredAt: new Date() } : {}),
+                    ...(nextStatus === 'read' ? { readAt: new Date() } : {}),
+                    ...(nextStatus === 'failed' && st.errors?.[0]?.title
                       ? { errorReason: st.errors[0].title.slice(0, 255) }
                       : {}),
                   },
@@ -334,13 +578,13 @@ export class WebhooksService {
                 .catch(() => {});
             }
 
-            if (channelAccount) {
+            if (msgUpdate.count > 0) {
               realtimeEmitter.emitToTenant(channelAccount.customerId, 'conversation:updated', {
                 externalMessageId: st.id,
-                status: st.status,
+                status: nextStatus,
               });
+              processedStatuses += 1;
             }
-            processedStatuses += 1;
           }
         }
       }
