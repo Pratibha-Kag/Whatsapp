@@ -313,8 +313,10 @@ async function processMetaLeadGenJob(leadGen: {
 }
 
 registerQueueHandlers({
-  onMessageJob: async (data) => {
-    await whatsappDispatch.dispatchQueuedMessage(data.messageId);
+  onMessageJob: async (data, meta) => {
+    await whatsappDispatch.dispatchQueuedMessage(data.messageId, {
+      isFinalAttempt: meta?.isFinalAttempt,
+    });
   },
   onCampaignJob: async (data) => {
     await campaignsService.processCampaignDispatch(data.campaignId);
@@ -324,6 +326,9 @@ registerQueueHandlers({
   },
   onMetaLeadGenJob: async (data) => {
     await processMetaLeadGenJob(data);
+  },
+  onMetaWebhookEventJob: async (data) => {
+    await webhooksService.processPersistedWebhookEvent(data.eventId);
   },
   onSheetsSyncJob: async () => {
     await integrationsService.runScheduledGoogleSheetsSync();

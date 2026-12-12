@@ -17,12 +17,11 @@ export class WebhooksController {
   };
 
   receiveMeta = async (req: Request, res: Response): Promise<void> => {
-    const rawBody =
-      (req as Request & { rawBody?: Buffer }).rawBody ?? JSON.stringify(req.body ?? {});
+    const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
     const signature = req.get('x-hub-signature-256');
     this.webhooksService.verifySignature(rawBody, signature);
 
-    const result = await this.webhooksService.processMetaWebhook(req.body ?? {});
+    const result = await this.webhooksService.ingestMetaWebhook(rawBody, req.body ?? {});
     sendSuccess(res, result);
   };
 }

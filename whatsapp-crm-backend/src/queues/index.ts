@@ -31,11 +31,22 @@ export interface MetaLeadGenJobData {
   leadgenId: string;
 }
 
+export interface MetaWebhookEventJobData {
+  eventId: string;
+}
+
+export interface QueueJobMeta {
+  attemptsMade: number;
+  maxAttempts: number;
+  isFinalAttempt: boolean;
+}
+
 export interface QueueHandlers {
-  onMessageJob?: (data: OutboundMessageJobData) => Promise<void>;
+  onMessageJob?: (data: OutboundMessageJobData, meta?: QueueJobMeta) => Promise<void>;
   onCampaignJob?: (data: CampaignDispatchJobData) => Promise<void>;
   onAutomationJob?: (data: AutomationRunJobData) => Promise<void>;
   onMetaLeadGenJob?: (data: MetaLeadGenJobData) => Promise<void>;
+  onMetaWebhookEventJob?: (data: MetaWebhookEventJobData) => Promise<void>;
   onSheetsSyncJob?: () => Promise<void>;
 }
 
@@ -43,6 +54,7 @@ let messageQueue: Queue<OutboundMessageJobData> | null = null;
 let campaignQueue: Queue<CampaignDispatchJobData> | null = null;
 let automationQueue: Queue<AutomationRunJobData> | null = null;
 let leadIngestQueue: Queue<MetaLeadGenJobData> | null = null;
+let metaWebhookQueue: Queue<MetaWebhookEventJobData> | null = null;
 let sheetsSyncQueue: Queue<Record<string, unknown>> | null = null;
 const activeWorkers: Worker[] = [];
 let registeredHandlers: QueueHandlers = {};
@@ -154,6 +166,16 @@ export async function initQueuesAndWorkers(env: AppEnv, logger: Logger): Promise
     },
   });
 
+  metaWebhookQueue = new Queue<MetaWebhookEventJobData>('meta-webhook-events', {
+    connection: queueConn,
+    defaultJobOptions: {
+      attempts: 5,
+      backoff: { type: 'exponential', delay: 2000 },
+      removeOnComplete: { count: 500 },
+      removeOnFail: { count: 1000 },
+    },
+  });
+
   sheetsSyncQueue = new Queue<Record<string, unknown>>('sheets-sync', {
     connection: queueConn,
     defaultJobOptions: {
@@ -168,7 +190,13 @@ export async function initQueuesAndWorkers(env: AppEnv, logger: Logger): Promise
     'message-outbound',
     async (job: Job<OutboundMessageJobData>) => {
       if (registeredHandlers.onMessageJob) {
-        await registeredHandlers.onMessageJob(job.data);
+        const maxAttempts = job.opts.attempts ?? 1;
+        const attemptsMade = job.attemptsMade + 1;
+        await registeredHandlers.onMessageJob(job.data, {
+          attemptsMade,
+          maxAttempts,
+          isFinalAttempt: attemptsMade >= maxAttempts,
+        });
       } else {
         logger.debug({ jobId: job.id, data: job.data }, 'Processed outbound message job (no handler registered)');
       }
@@ -212,6 +240,21 @@ export async function initQueuesAndWorkers(env: AppEnv, logger: Logger): Promise
     { connection: workerConn }
   );
 
+  const metaWebhookWorker = new Worker<MetaWebhookEventJobData>(
+    'meta-webhook-events',
+    async (job: Job<MetaWebhookEventJobData>) => {
+      if (registeredHandlers.onMetaWebhookEventJob) {
+        await registeredHandlers.onMetaWebhookEventJob(job.data);
+      } else {
+        logger.debug(
+          { jobId: job.id, data: job.data },
+          'Processed meta-webhook-events job (no handler registered)'
+        );
+      }
+    },
+    { connection: workerConn }
+  );
+
   const sheetsSyncWorker = new Worker<Record<string, unknown>>(
     'sheets-sync',
     async (job: Job<Record<string, unknown>>) => {
@@ -228,14 +271,23 @@ export async function initQueuesAndWorkers(env: AppEnv, logger: Logger): Promise
   attachWorkerLifecycleLogging(campWorker, 'campaign-dispatch', logger);
   attachWorkerLifecycleLogging(autoWorker, 'automation-runner', logger);
   attachWorkerLifecycleLogging(leadIngestWorker, 'lead-ingest', logger);
+  attachWorkerLifecycleLogging(metaWebhookWorker, 'meta-webhook-events', logger);
   attachWorkerLifecycleLogging(sheetsSyncWorker, 'sheets-sync', logger);
-  activeWorkers.push(msgWorker, campWorker, autoWorker, leadIngestWorker, sheetsSyncWorker);
+  activeWorkers.push(
+    msgWorker,
+    campWorker,
+    autoWorker,
+    leadIngestWorker,
+    metaWebhookWorker,
+    sheetsSyncWorker
+  );
 
   await Promise.all([
     msgWorker.waitUntilReady(),
     campWorker.waitUntilReady(),
     autoWorker.waitUntilReady(),
     leadIngestWorker.waitUntilReady(),
+    metaWebhookWorker.waitUntilReady(),
     sheetsSyncWorker.waitUntilReady(),
   ]);
 
@@ -266,7 +318,7 @@ export async function enqueueMessageJob(data: OutboundMessageJobData): Promise<{
   if (registeredHandlers.onMessageJob) {
     const handler = registeredHandlers.onMessageJob;
     setImmediate(() => {
-      handler(data).catch((err) => {
+      handler(data, { attemptsMade: 1, maxAttempts: 1, isFinalAttempt: true }).catch((err) => {
         queueLogger?.error({ err, data }, 'In-process message job failed');
       });
     });
@@ -327,6 +379,28 @@ export async function enqueueMetaLeadGenJob(data: MetaLeadGenJobData): Promise<{
   return { queued: false };
 }
 
+export async function enqueueMetaWebhookEventJob(
+  data: MetaWebhookEventJobData
+): Promise<{ queued: boolean; inlineFallback: boolean }> {
+  if (metaWebhookQueue) {
+    await metaWebhookQueue.add('process-meta-webhook', data, {
+      jobId: `meta_webhook_${data.eventId}`,
+    });
+    return { queued: true, inlineFallback: false };
+  }
+  assertQueueAvailableInProduction('meta-webhook-events');
+  if (registeredHandlers.onMetaWebhookEventJob) {
+    const handler = registeredHandlers.onMetaWebhookEventJob;
+    setImmediate(() => {
+      handler(data).catch((err) => {
+        queueLogger?.error({ err, data }, 'In-process Meta webhook event job failed');
+      });
+    });
+    return { queued: false, inlineFallback: false };
+  }
+  return { queued: false, inlineFallback: true };
+}
+
 export async function shutdownQueues(): Promise<void> {
   await Promise.allSettled(activeWorkers.map((w) => w.close()));
   await Promise.allSettled([
@@ -334,6 +408,7 @@ export async function shutdownQueues(): Promise<void> {
     campaignQueue?.close(),
     automationQueue?.close(),
     leadIngestQueue?.close(),
+    metaWebhookQueue?.close(),
     sheetsSyncQueue?.close(),
   ]);
   activeWorkers.length = 0;
@@ -341,6 +416,7 @@ export async function shutdownQueues(): Promise<void> {
   campaignQueue = null;
   automationQueue = null;
   leadIngestQueue = null;
+  metaWebhookQueue = null;
   sheetsSyncQueue = null;
   queueLogger = null;
 }

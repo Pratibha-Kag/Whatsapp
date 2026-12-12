@@ -29,6 +29,7 @@ export interface DeductForMessageInput {
   quantity?: number;
   campaignId?: string | null;
   note?: string;
+  idempotencyKey?: string;
 }
 
 export type DeductForMessageResult =
@@ -37,6 +38,7 @@ export type DeductForMessageResult =
       deducted: number;
       unitPrice: number;
       balanceAfter: number;
+      alreadyCharged?: boolean;
     }
   | {
       ok: false;
@@ -44,6 +46,22 @@ export type DeductForMessageResult =
       required: number;
       availableBalance: number;
     };
+
+export interface RefundMessageDeductionInput {
+  customerId: string;
+  idempotencyKey: string;
+  amount: number;
+  category?: PricingCategory;
+  campaignId?: string | null;
+  note?: string;
+}
+
+export interface RefundMessageDeductionResult {
+  ok: boolean;
+  refunded: number;
+  alreadyRefunded?: boolean;
+  balanceAfter?: number;
+}
 
 export class WalletService {
   constructor(
@@ -451,6 +469,25 @@ export class WalletService {
     const prisma = this.getPrisma();
     const quantity = Math.max(1, input.quantity ?? 1);
 
+    if (
+      input.idempotencyKey &&
+      typeof (prisma as unknown as { walletTransaction?: { findUnique?: unknown } })
+        .walletTransaction?.findUnique === 'function'
+    ) {
+      const existingCharge = await prisma.walletTransaction.findUnique({
+        where: { gatewayReference: input.idempotencyKey },
+      });
+      if (existingCharge && existingCharge.status === 'Success') {
+        return {
+          ok: true,
+          deducted: Number(existingCharge.amount),
+          unitPrice: Number(existingCharge.unitPrice ?? 0),
+          balanceAfter: Number(existingCharge.balanceAfter),
+          alreadyCharged: true,
+        };
+      }
+    }
+
     const pricingRow =
       (await prisma.messagePricing.findUnique({ where: { category: input.category } })) ??
       (await prisma.messagePricing.findUnique({ where: { category: 'Service' } }));
@@ -601,6 +638,7 @@ export class WalletService {
           amount: totalCost.toFixed(4),
           balanceAfter: nextBalance.toFixed(4),
           status: 'Success',
+          ...(input.idempotencyKey ? { gatewayReference: input.idempotencyKey } : {}),
           note: input.note ?? `${input.category} WhatsApp message deduction`,
         },
       });
@@ -609,6 +647,105 @@ export class WalletService {
         ok: true,
         deducted: totalCost,
         unitPrice,
+        balanceAfter: nextBalance,
+      };
+    });
+  }
+
+  async refundMessageDeduction(
+    input: RefundMessageDeductionInput
+  ): Promise<RefundMessageDeductionResult> {
+    const amount = Number(input.amount.toFixed(4));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { ok: true, refunded: 0 };
+    }
+
+    const prisma = this.getPrisma();
+    const refundRef = `${input.idempotencyKey}:refund`;
+
+    if (
+      typeof (prisma as unknown as { walletTransaction?: { findUnique?: unknown } })
+        .walletTransaction?.findUnique === 'function'
+    ) {
+      const existingRefund = await prisma.walletTransaction.findUnique({
+        where: { gatewayReference: refundRef },
+      });
+      if (existingRefund) {
+        return {
+          ok: true,
+          refunded: 0,
+          alreadyRefunded: true,
+          balanceAfter: Number(existingRefund.balanceAfter),
+        };
+      }
+    }
+
+    return prisma.$transaction(async (tx) => {
+      let lockedCustomer:
+        | {
+            id: string;
+            walletBalance: Prisma.Decimal | string | number;
+            monthlySpend?: Prisma.Decimal | string | number;
+          }
+        | undefined;
+
+      if (typeof tx.$queryRaw === 'function') {
+        const rows = await tx.$queryRaw<
+          Array<{
+            id: string;
+            walletBalance: string;
+            monthlySpend: string;
+          }>
+        >`
+          SELECT "id", "walletBalance", "monthlySpend"
+          FROM "Customer"
+          WHERE "id" = ${input.customerId}::uuid AND "deletedAt" IS NULL
+          FOR UPDATE
+        `;
+        lockedCustomer = rows[0];
+      } else {
+        const found = await tx.customer.findFirst({
+          where: { id: input.customerId, deletedAt: null },
+        });
+        lockedCustomer = found ?? undefined;
+      }
+
+      if (!lockedCustomer) {
+        return { ok: false, refunded: 0 };
+      }
+
+      const currentBalance = Number(lockedCustomer.walletBalance);
+      const currentMonthlySpend = Number(lockedCustomer.monthlySpend ?? 0);
+      const nextBalance = Number((currentBalance + amount).toFixed(4));
+      const nextMonthlySpend = Number(Math.max(0, currentMonthlySpend - amount).toFixed(4));
+
+      await tx.customer.update({
+        where: { id: input.customerId },
+        data: {
+          walletBalance: nextBalance.toFixed(4),
+          monthlySpend: nextMonthlySpend.toFixed(4),
+        },
+      });
+
+      await tx.walletTransaction.create({
+        data: {
+          customerId: input.customerId,
+          campaignId: input.campaignId ?? null,
+          type: 'Credit',
+          category: input.category ?? null,
+          quantity: 1,
+          unitPrice: amount.toFixed(4),
+          amount: amount.toFixed(4),
+          balanceAfter: nextBalance.toFixed(4),
+          status: 'Success',
+          gatewayReference: refundRef,
+          note: input.note ?? 'Refund for failed WhatsApp message dispatch',
+        },
+      });
+
+      return {
+        ok: true,
+        refunded: amount,
         balanceAfter: nextBalance,
       };
     });
