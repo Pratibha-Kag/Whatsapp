@@ -613,4 +613,88 @@ export class WalletService {
       };
     });
   }
+
+  /**
+   * Idempotently refunds a previously deducted LeadFinder_Search charge when
+   * an async scraper job fails or times out.
+   */
+  async refundSearchDeduction(input: {
+    customerId: string;
+    searchId: string;
+    amount: number;
+    note?: string;
+  }): Promise<{ ok: boolean; idempotent: boolean; balanceAfter?: number }> {
+    const prisma = this.getPrisma();
+    const refundAmount = Number(Number(input.amount).toFixed(4));
+    if (refundAmount <= 0) {
+      return { ok: true, idempotent: false };
+    }
+
+    const gatewayReference = `refund:google_search:${input.searchId}`;
+    const existing = await prisma.walletTransaction.findUnique({
+      where: { gatewayReference },
+      select: { id: true, balanceAfter: true },
+    });
+    if (existing) {
+      return { ok: true, idempotent: true, balanceAfter: Number(existing.balanceAfter) };
+    }
+
+    return prisma.$transaction(async (tx) => {
+      const existingInTx = await tx.walletTransaction.findUnique({
+        where: { gatewayReference },
+        select: { id: true, balanceAfter: true },
+      });
+      if (existingInTx) {
+        return { ok: true, idempotent: true, balanceAfter: Number(existingInTx.balanceAfter) };
+      }
+
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`
+          SELECT "id" FROM "Customer"
+          WHERE "id" = ${input.customerId}::uuid AND "deletedAt" IS NULL
+          FOR UPDATE
+        `;
+      }
+
+      const customer = await tx.customer.findFirst({
+        where: { id: input.customerId, deletedAt: null },
+        select: { id: true, walletBalance: true, monthlySpend: true },
+      });
+      if (!customer) {
+        return { ok: false, idempotent: false };
+      }
+
+      const nextBalance = Number((Number(customer.walletBalance) + refundAmount).toFixed(4));
+      const nextMonthlySpend = Math.max(
+        0,
+        Number((Number(customer.monthlySpend ?? 0) - refundAmount).toFixed(4))
+      );
+
+      await tx.customer.update({
+        where: { id: input.customerId },
+        data: {
+          walletBalance: nextBalance.toFixed(4),
+          monthlySpend: nextMonthlySpend.toFixed(4),
+        },
+      });
+
+      await tx.walletTransaction.create({
+        data: {
+          customerId: input.customerId,
+          type: 'Credit',
+          category: 'LeadFinder_Search',
+          quantity: 1,
+          unitPrice: refundAmount.toFixed(4),
+          amount: refundAmount.toFixed(4),
+          balanceAfter: nextBalance.toFixed(4),
+          status: 'Success',
+          paymentMethod: 'System Refund',
+          gatewayReference,
+          note: input.note ?? `Refund for failed Google Scraper search ${input.searchId}`,
+        },
+      });
+
+      return { ok: true, idempotent: false, balanceAfter: nextBalance };
+    });
+  }
 }
