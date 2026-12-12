@@ -21,6 +21,7 @@ const WhatsAppConnectModal = () => {
         setAccountStatus,
     } = useWhatsAppStore();
     const apiMode = isApiAuthEnabled();
+    const embeddedSignupReady = isMetaEmbeddedSignupConfigured();
     const [connectMethod, setConnectMethod] = useState(apiMode ? 'phone' : 'qr'); // 'qr' | 'phone'
     const [showManualFallback, setShowManualFallback] = useState(false);
     const [targetCustomerId, setTargetCustomerId] = useState('');
@@ -212,9 +213,13 @@ const WhatsAppConnectModal = () => {
                                     <div className="w-16 h-16 rounded-full border-4 border-[#8B5CF6]/30 border-t-[#8B5CF6] animate-spin flex items-center justify-center"></div>
                                     <Loader2 size={24} className="text-[#8B5CF6] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 animate-pulse" />
                                 </div>
-                                <h3 className="text-base font-bold text-white">Verifying Simulated Handshake...</h3>
+                                <h3 className="text-base font-bold text-white">
+                                    {apiMode ? 'Connecting with Meta...' : 'Verifying Simulated Handshake...'}
+                                </h3>
                                 <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
-                                    Validating Cloud API webhook credentials and registering simulated business phone number.
+                                    {apiMode
+                                        ? 'Exchanging authorization code and configuring your WhatsApp Business Account.'
+                                        : 'Validating Cloud API webhook credentials and registering simulated business phone number.'}
                                 </p>
                             </div>
                         ) : step === 'connected' ? (
@@ -288,16 +293,22 @@ const WhatsAppConnectModal = () => {
                                             <button
                                                 type="button"
                                                 onClick={handleEmbeddedSignup}
-                                                disabled={isConnecting}
-                                                className="px-4 py-2 rounded-xl bg-[#1877F2] hover:bg-[#166FE5] disabled:opacity-60 text-xs font-bold text-white transition-colors shrink-0"
+                                                disabled={isConnecting || !embeddedSignupReady}
+                                                className="px-4 py-2 rounded-xl bg-[#1877F2] hover:bg-[#166FE5] disabled:opacity-60 disabled:cursor-not-allowed text-xs font-bold text-white transition-colors shrink-0"
                                             >
                                                 Connect with Meta
                                             </button>
                                         </div>
-                                        {!isMetaEmbeddedSignupConfigured() && (
+                                        {!embeddedSignupReady && (
                                             <p className="text-[11px] text-amber-300">
                                                 Central Meta App (`VITE_META_APP_ID` / `VITE_META_EMBEDDED_SIGNUP_CONFIG_ID`) is not configured yet by the platform administrator. Contact your Super Admin to enable 1-click Meta Embedded Signup.
                                             </p>
+                                        )}
+                                        {errorMsg && !showManualFallback && (
+                                            <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl flex items-start gap-2.5 text-xs text-rose-300">
+                                                <AlertCircle size={16} className="shrink-0 mt-0.5" />
+                                                <span>{errorMsg}</span>
+                                            </div>
                                         )}
                                         <button
                                             type="button"
