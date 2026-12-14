@@ -982,6 +982,22 @@ const SimpleInbox = () => {
                                                                         ? 'border-t border-white/15 text-white/90'
                                                                         : 'border-t border-sky-100 text-[#486581] lg:border-white/10 lg:opacity-80'
                                                                         }`}>
+                                                                        {msg.origin === 'WHATSAPP_BUSINESS_APP' && (
+                                                                            <span
+                                                                                className="px-1.5 py-0.5 rounded bg-white/15 text-[9px] font-bold uppercase tracking-wider"
+                                                                                title="Sent from WhatsApp Business Mobile App"
+                                                                            >
+                                                                                Business App
+                                                                            </span>
+                                                                        )}
+                                                                        {msg.origin === 'HISTORY_SYNC' && (
+                                                                            <span
+                                                                                className="px-1.5 py-0.5 rounded bg-black/15 text-[9px] font-semibold uppercase tracking-wider"
+                                                                                title="Synced from WhatsApp Business App history"
+                                                                            >
+                                                                                Synced
+                                                                            </span>
+                                                                        )}
                                                                         <span>
                                                                             {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                                                         </span>
