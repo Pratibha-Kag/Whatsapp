@@ -100,12 +100,13 @@ const SimpleInbox = () => {
                     id: msg.id,
                     conversation_id: msg.conversationId,
                     sender_type: msg.senderType || 'Agent',
+                    origin: msg.origin || 'CRM_API',
                     message: msg.body || '',
                     messageType: msg.messageType || 'text',
                     mediaUrl: msg.mediaUrl || null,
                     mediaMimeType: msg.mediaMimeType || null,
                     isInternalNote: Boolean(msg.isInternalNote),
-                    created_at: msg.createdAt,
+                    created_at: msg.providerTimestamp || msg.createdAt,
                     status: msg.status || null,
                     error_reason: msg.errorReason || null,
                 };
@@ -132,11 +133,18 @@ const SimpleInbox = () => {
             fetchInboxData(scopedTenantId);
         };
 
+        const handleChannelDisconnected = () => {
+            toast.warning('WhatsApp channel disconnected. Please reconnect in WhatsApp settings.');
+            fetchInboxData(scopedTenantId);
+        };
+
         socket.on('conversation:message', handleIncomingMessage);
         socket.on('conversation:updated', handleConversationUpdated);
+        socket.on('channel:disconnected', handleChannelDisconnected);
         return () => {
             socket.off('conversation:message', handleIncomingMessage);
             socket.off('conversation:updated', handleConversationUpdated);
+            socket.off('channel:disconnected', handleChannelDisconnected);
         };
     }, [fetchInboxData, scopedTenantId]);
     const [newTagInput, setNewTagInput] = useState('');

@@ -37,7 +37,17 @@ const normalizeApiChannel = (ch) => {
         phoneNumberId: ch.phoneNumberId || '',
         qualityRating: ch.qualityRating || (isConnected ? 'High (Green)' : 'Unverified'),
         messagingLimit: ch.messagingLimit || '10K/day',
-        channelType: rawChannel === 'Telegram' ? 'Telegram Bot API' : 'WhatsApp Cloud API',
+        channelType:
+            rawChannel === 'Telegram'
+                ? 'Telegram Bot API'
+                : ch.onboardingMode === 'COEXISTENCE'
+                ? 'WhatsApp Business App (Coexistence)'
+                : 'WhatsApp Cloud API',
+        onboardingMode: ch.onboardingMode || 'CLOUD_API',
+        isOnBizApp: Boolean(ch.isOnBizApp),
+        coexistenceStatus: ch.coexistenceStatus || null,
+        contactsSyncStatus: ch.contactsSyncStatus || null,
+        historySyncStatus: ch.historySyncStatus || null,
         lastSynced: ch.connectedAt ? new Date(ch.connectedAt).toLocaleString() : (ch.updatedAt ? new Date(ch.updatedAt).toLocaleString() : 'Just now'),
     };
 };
@@ -67,12 +77,13 @@ const normalizeApiMessage = (msg) => ({
     id: msg.id,
     conversation_id: msg.conversationId,
     sender_type: msg.senderType || 'Agent',
+    origin: msg.origin || 'CRM_API',
     message: msg.body || '',
     messageType: msg.messageType || 'text',
     mediaUrl: msg.mediaUrl || null,
     mediaMimeType: msg.mediaMimeType || null,
     isInternalNote: Boolean(msg.isInternalNote),
-    created_at: msg.createdAt,
+    created_at: msg.providerTimestamp || msg.createdAt,
     status: msg.status || null,
     error_reason: msg.errorReason || null,
 });
@@ -338,6 +349,20 @@ const useWhatsAppStore = create((set, get) => ({
         });
     },
 
+    fetchEmbeddedSignupSession: async (customerId = null) => {
+        if (!isApiAuthEnabled()) return null;
+        const query =
+            customerId && customerId !== 'All' && customerId !== 'platform'
+                ? `?customerId=${encodeURIComponent(customerId)}`
+                : '';
+        try {
+            const res = await apiRequest(`/channels/whatsapp/embedded-signup/session${query}`);
+            return res?.data || null;
+        } catch {
+            return null;
+        }
+    },
+
     connectWhatsAppEmbeddedSignup: async (payload, customerId = null) => {
         if (!isApiAuthEnabled()) {
             return get().connectAccount(payload, customerId);
@@ -358,7 +383,15 @@ const useWhatsAppStore = create((set, get) => ({
                 status: ch?.status || 'connected',
                 businessName: ch?.businessName || 'WhatsApp Business',
                 phone: ch?.phoneOrUsername || '',
-                channelType: 'WhatsApp Cloud API (Embedded Signup)',
+                channelType:
+                    ch?.onboardingMode === 'COEXISTENCE'
+                        ? 'WhatsApp Business App (Coexistence)'
+                        : 'WhatsApp Cloud API (Embedded Signup)',
+                onboardingMode: ch?.onboardingMode || 'CLOUD_API',
+                isOnBizApp: Boolean(ch?.isOnBizApp),
+                coexistenceStatus: ch?.coexistenceStatus || null,
+                contactsSyncStatus: ch?.contactsSyncStatus || null,
+                historySyncStatus: ch?.historySyncStatus || null,
                 wabaId: ch?.wabaId || '',
                 phoneNumberId: ch?.phoneNumberId || '',
                 qualityRating: ch?.qualityRating || 'Green',

@@ -17,6 +17,7 @@ const WhatsAppConnectModal = () => {
         isConnectModalOpen,
         setIsConnectModalOpen,
         connectAccount,
+        fetchEmbeddedSignupSession,
         connectWhatsAppEmbeddedSignup,
         setAccountStatus,
     } = useWhatsAppStore();
@@ -114,7 +115,8 @@ const WhatsAppConnectModal = () => {
         setIsConnecting(true);
         setStep('verifying');
         try {
-            const signupResult = await launchWhatsAppEmbeddedSignup();
+            const session = await fetchEmbeddedSignupSession(resolvedCustomerId);
+            const signupResult = await launchWhatsAppEmbeddedSignup(session || {});
             await connectWhatsAppEmbeddedSignup(signupResult, resolvedCustomerId);
             setStep('connected');
             toast.success('WhatsApp Business Account connected via Meta Embedded Signup!');

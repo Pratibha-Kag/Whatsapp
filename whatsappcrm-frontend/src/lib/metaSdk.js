@@ -14,8 +14,10 @@ export function isMetaAppConfigured() {
     return Boolean(META_APP_ID);
 }
 
-export function loadMetaSdk() {
-    if (!META_APP_ID) {
+export function loadMetaSdk(overrideAppId = '', overrideGraphVersion = '') {
+    const appId = String(overrideAppId || META_APP_ID || '').trim();
+    const graphVersion = String(overrideGraphVersion || META_GRAPH_VERSION || 'v21.0').trim();
+    if (!appId) {
         return Promise.reject(
             new Error('Central Meta App ID (VITE_META_APP_ID) is not configured yet.')
         );
@@ -25,10 +27,10 @@ export function loadMetaSdk() {
     }
     if (window.FB) {
         window.FB.init({
-            appId: META_APP_ID,
+            appId,
             autoLogAppEvents: true,
             xfbml: true,
-            version: META_GRAPH_VERSION,
+            version: graphVersion,
         });
         return Promise.resolve(window.FB);
     }
@@ -37,10 +39,10 @@ export function loadMetaSdk() {
     sdkPromise = new Promise((resolve, reject) => {
         window.fbAsyncInit = () => {
             window.FB.init({
-                appId: META_APP_ID,
+                appId,
                 autoLogAppEvents: true,
                 xfbml: true,
-                version: META_GRAPH_VERSION,
+                version: graphVersion,
             });
             resolve(window.FB);
         };
@@ -61,16 +63,18 @@ export function loadMetaSdk() {
     return sdkPromise;
 }
 
-export async function launchWhatsAppEmbeddedSignup() {
-    if (!META_EMBEDDED_SIGNUP_CONFIG_ID) {
+export async function launchWhatsAppEmbeddedSignup(options = {}) {
+    const configId = String(options?.configId || META_EMBEDDED_SIGNUP_CONFIG_ID || '').trim();
+    if (!configId) {
         throw new Error(
             'Meta Embedded Signup Config ID (VITE_META_EMBEDDED_SIGNUP_CONFIG_ID) is not configured yet.'
         );
     }
-    const FB = await loadMetaSdk();
+    const FB = await loadMetaSdk(options?.appId, options?.graphApiVersion);
 
     return new Promise((resolve, reject) => {
         let sessionInfo = {};
+        let onboardingEvent = undefined;
         let signupError = null;
         let signupCancelled = false;
 
@@ -84,6 +88,7 @@ export async function launchWhatsAppEmbeddedSignup() {
                     data?.event === 'FINISH' ||
                     data?.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING'
                 ) {
+                    onboardingEvent = data.event;
                     const nextInfo = {};
                     if (data?.data?.waba_id) nextInfo.wabaId = String(data.data.waba_id);
                     if (data?.data?.phone_number_id) {
@@ -130,10 +135,12 @@ export async function launchWhatsAppEmbeddedSignup() {
                 resolve({
                     code,
                     ...sessionInfo,
+                    ...(onboardingEvent ? { onboardingEvent } : {}),
+                    ...(options?.state ? { state: options.state } : {}),
                 });
             },
             {
-                config_id: META_EMBEDDED_SIGNUP_CONFIG_ID,
+                config_id: configId,
                 response_type: 'code',
                 override_default_response_type: true,
                 extras: {
