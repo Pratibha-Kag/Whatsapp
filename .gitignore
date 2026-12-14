@@ -57,3 +57,7 @@ coverage/
 *.sql
 !whatsappcrm-backend/prisma/migrations/**/*.sql
 !whatsapp-crm-backend/prisma/migrations/**/*.sql
+
+
+# Go Google Maps Scraper local runtime data
+google-scraper/google-maps-scraper/scraper-data/
