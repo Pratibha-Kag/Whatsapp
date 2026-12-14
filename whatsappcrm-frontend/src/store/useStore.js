@@ -90,6 +90,11 @@ const normalizeApiCustomer = (c) => {
     const quotaNum = Number(c.monthlyQuotaCount ?? c.monthlyQuota ?? 1000);
     return {
         ...c,
+        // Customer API includes relation counts for live dashboard KPIs.
+        // Preserve explicit customer-level counts if supplied, otherwise use
+        // the filtered Prisma relation counts (excluding soft-deleted records).
+        contactsCount: Number(c.contactsCount ?? c._count?.contacts ?? 0),
+        leadsCount: Number(c.leadsCount ?? c._count?.leads ?? 0),
         monthlyQuotaCount: Number.isFinite(quotaNum) ? quotaNum : 1000,
         monthlyQuota: `${(Number.isFinite(quotaNum) ? quotaNum : 1000).toLocaleString()} msgs`,
         walletBalance: Number(c.walletBalance ?? 0),
