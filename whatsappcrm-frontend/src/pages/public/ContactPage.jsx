@@ -26,14 +26,14 @@ const ContactPage = () => {
             if (isApiAuthEnabled()) {
                 await apiRequest('/ingest/public-lead', {
                     method: 'POST',
-                    body: JSON.stringify({
+                    body: {
                         name: formData.name,
                         phone: formData.phone,
                         email: formData.email || undefined,
                         country: formData.interested_country || undefined,
-                        notes: formData.service_interest || undefined,
+                        message: formData.service_interest || undefined,
                         source: 'Website',
-                    }),
+                    },
                 });
             } else {
                 await new Promise(resolve => setTimeout(resolve, 350));

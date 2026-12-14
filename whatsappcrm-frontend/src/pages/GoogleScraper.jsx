@@ -1117,7 +1117,7 @@ const GoogleScraper = () => {
                 </div>
 
                 {/* Filter Inputs Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
                     {/* Keyword Input */}
                     <div className="min-w-0">
                         <label className="block text-xs font-semibold text-[#486581] mb-1">
@@ -1317,10 +1317,10 @@ const GoogleScraper = () => {
             {activeTab === 'results' && (
                 <div className="bg-white/80 backdrop-blur-md border border-[#BAE3FF]/80 rounded-2xl p-3.5 sm:p-5 shadow-sm space-y-3.5 sm:space-y-4 text-[#182B36] min-w-0">
                     {/* Toolbar with Search, Category Filter, Rating Filter, and Bulk Actions */}
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                        <div className="grid grid-cols-1 sm:flex sm:items-center gap-2 flex-wrap flex-1 min-w-0">
+                    <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                        <div className="grid grid-cols-1 sm:flex sm:items-center gap-2 sm:flex-wrap xl:flex-nowrap flex-1 min-w-0">
                             {/* Search */}
-                            <div className="relative w-full sm:min-w-[200px] sm:flex-1 min-w-0">
+                            <div className="relative w-full sm:min-w-[170px] sm:flex-1 min-w-0">
                                 <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#486581]" />
                                 <input
                                     type="text"
@@ -1335,7 +1335,7 @@ const GoogleScraper = () => {
                             </div>
 
                             {/* Category Filter */}
-                            <div className="w-full sm:w-48 min-w-0">
+                            <div className="w-full sm:w-40 xl:w-44 shrink-0 min-w-0">
                                 <ScraperSelect
                                     ariaLabel="Filter by Category"
                                     value={tableCategoryFilter}
@@ -1353,7 +1353,7 @@ const GoogleScraper = () => {
                             </div>
 
                             {/* Rating Filter */}
-                            <div className="w-full sm:w-36 min-w-0">
+                            <div className="w-full sm:w-32 shrink-0 min-w-0">
                                 <ScraperSelect
                                     ariaLabel="Filter by Rating"
                                     value={tableRatingFilter}
@@ -1371,7 +1371,7 @@ const GoogleScraper = () => {
                         </div>
 
                         {/* Action buttons */}
-                        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
+                        <div className="flex flex-wrap items-center justify-start xl:justify-end gap-2 w-full xl:w-auto shrink-0">
                             {selectedBusinessIds.size > 0 && (
                                 <span className="text-xs text-[#0085F5] font-semibold px-2.5 py-1.5 rounded-xl bg-sky-50 border border-sky-200">
                                     {selectedBusinessIds.size} Selected

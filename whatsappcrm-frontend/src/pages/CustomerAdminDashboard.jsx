@@ -39,10 +39,10 @@ const CustomerAdminDashboard = () => {
 
     useEffect(() => {
         if (isApiAuthEnabled()) {
-            fetchCustomers().catch(() => {});
+            fetchCustomers().catch(() => { });
             apiRequest('/reports/overview')
                 .then((res) => setOverviewStats(res?.data || null))
-                .catch(() => {});
+                .catch(() => { });
         }
     }, [fetchCustomers]);
 
@@ -189,19 +189,19 @@ const CustomerAdminDashboard = () => {
             </div>
 
             {/* KPI Grid */}
-            <div className="grid grid-cols-1 min-[340px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 auto-rows-fr gap-2.5 sm:gap-4 items-stretch">
+            <div className="grid grid-cols-1 min-[340px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 auto-rows-fr gap-2.5 sm:gap-4 items-stretch">
                 {kpiCards.map((card, i) => (
                     <div
                         key={i}
-                        className={`h-full flex flex-col justify-between glass-panel rounded-2xl p-3 sm:p-5 min-w-0 relative group ${
+                        className={`h-full flex flex-col justify-between glass-panel rounded-2xl p-3.5 sm:p-5 min-w-0 overflow-hidden relative group ${
                             i === kpiCards.length - 1 ? 'min-[340px]:col-span-2 lg:col-span-1' : ''
                         }`}
                     >
-                        <div className="flex items-center justify-between gap-2 mb-2.5 sm:mb-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 sm:mb-3 min-w-0">
                             <div className={`h-9 w-9 sm:h-11 sm:w-11 rounded-xl sm:rounded-2xl ${card.iconBg} ${card.iconColor} ${card.borderColor} border flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 shadow-sm`}>
                                 <card.icon size={18} className="sm:w-[22px] sm:h-[22px]" />
                             </div>
-                            <div className="text-lg sm:text-2xl xl:text-[22px] 2xl:text-[26px] font-bold sm:font-extrabold text-[#182B36] tracking-tight leading-none text-right whitespace-nowrap">
+                            <div className="min-w-0 max-w-full text-[clamp(1.1rem,1.5vw,1.55rem)] font-bold sm:font-extrabold text-[#182B36] tracking-tight leading-tight text-right break-words">
                                 {card.value}
                             </div>
                         </div>
@@ -231,22 +231,20 @@ const CustomerAdminDashboard = () => {
                             <button
                                 type="button"
                                 onClick={() => setChartMode('conversions')}
-                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                                    chartMode === 'conversions'
-                                        ? 'bg-[#0085F5] text-white shadow-[0_4px_16px_rgba(0,133,245,0.25)]'
-                                        : 'text-[#486581] hover:text-[#182B36]'
-                                }`}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${chartMode === 'conversions'
+                                    ? 'bg-[#0085F5] text-white shadow-[0_4px_16px_rgba(0,133,245,0.25)]'
+                                    : 'text-[#486581] hover:text-[#182B36]'
+                                    }`}
                             >
                                 Leads & Conversions
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setChartMode('messages')}
-                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                                    chartMode === 'messages'
-                                        ? 'bg-[#0085F5] text-white shadow-[0_4px_16px_rgba(0,133,245,0.25)]'
-                                        : 'text-[#486581] hover:text-[#182B36]'
-                                }`}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${chartMode === 'messages'
+                                    ? 'bg-[#0085F5] text-white shadow-[0_4px_16px_rgba(0,133,245,0.25)]'
+                                    : 'text-[#486581] hover:text-[#182B36]'
+                                    }`}
                             >
                                 Messages
                             </button>
@@ -261,12 +259,12 @@ const CustomerAdminDashboard = () => {
                             >
                                 <defs>
                                     <linearGradient id="colorLeads" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="5%" stopColor="#0085F5" stopOpacity={0.35}/>
-                                        <stop offset="95%" stopColor="#0085F5" stopOpacity={0.0}/>
+                                        <stop offset="5%" stopColor="#0085F5" stopOpacity={0.35} />
+                                        <stop offset="95%" stopColor="#0085F5" stopOpacity={0.0} />
                                     </linearGradient>
                                     <linearGradient id="colorConv" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="5%" stopColor="#10B981" stopOpacity={0.35}/>
-                                        <stop offset="95%" stopColor="#10B981" stopOpacity={0.0}/>
+                                        <stop offset="5%" stopColor="#10B981" stopOpacity={0.35} />
+                                        <stop offset="95%" stopColor="#10B981" stopOpacity={0.0} />
                                     </linearGradient>
                                 </defs>
                                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(200, 230, 248, 0.65)" vertical={false} />
@@ -343,11 +341,10 @@ const CustomerAdminDashboard = () => {
                         <div className="p-4 rounded-2xl glass-panel-subtle space-y-3">
                             <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-bold text-[#486581] uppercase tracking-wider">Wallet Balance</span>
-                                <span className={`text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-1 rounded-lg border ${
-                                    balanceHealth.key === 'Healthy'
-                                        ? 'bg-emerald-500/12 text-emerald-700 border-emerald-500/30'
-                                        : 'bg-rose-500/12 text-rose-700 border-rose-500/30'
-                                }`}>
+                                <span className={`text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-1 rounded-lg border ${balanceHealth.key === 'Healthy'
+                                    ? 'bg-emerald-500/12 text-emerald-700 border-emerald-500/30'
+                                    : 'bg-rose-500/12 text-rose-700 border-rose-500/30'
+                                    }`}>
                                     {balanceHealth.label}
                                 </span>
                             </div>
@@ -492,13 +489,12 @@ const CustomerAdminDashboard = () => {
                                             <td className="py-2.5 px-3 sm:py-3.5 sm:px-5 text-[13px] sm:text-sm font-bold text-[#102536] sm:text-[#182B36]">{lead.name}</td>
                                             <td className="py-2.5 px-3 sm:py-3.5 sm:px-5 text-[11.5px] sm:text-xs font-mono text-[#334E68] tabular-nums">{lead.phone}</td>
                                             <td className="py-2.5 px-3 sm:py-3.5 sm:px-5">
-                                                <span className={`inline-flex items-center justify-center w-[88px] sm:w-auto h-[24px] sm:h-auto px-2 sm:px-2.5 py-0 sm:py-1 rounded-md text-[10px] leading-none font-black uppercase tracking-wider sm:tracking-widest text-center border whitespace-nowrap ${
-                                                    lead.stage === 'Converted'
-                                                        ? 'bg-emerald-500/12 text-emerald-700 border-emerald-500/25'
-                                                        : lead.stage === 'New'
+                                                <span className={`inline-flex items-center justify-center w-[88px] sm:w-auto h-[24px] sm:h-auto px-2 sm:px-2.5 py-0 sm:py-1 rounded-md text-[10px] leading-none font-black uppercase tracking-wider sm:tracking-widest text-center border whitespace-nowrap ${lead.stage === 'Converted'
+                                                    ? 'bg-emerald-500/12 text-emerald-700 border-emerald-500/25'
+                                                    : lead.stage === 'New'
                                                         ? 'bg-[#0085F5]/10 text-[#0085F5] border-[#0085F5]/25'
                                                         : 'bg-amber-500/12 text-amber-700 border-amber-500/25'
-                                                }`}>
+                                                    }`}>
                                                     {lead.stage}
                                                 </span>
                                             </td>
