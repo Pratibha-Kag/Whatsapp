@@ -240,13 +240,13 @@ const AgentDashboard = () => {
                         key={i}
                         className="h-full flex flex-col justify-between glass-card rounded-2xl sm:rounded-[20px] p-3.5 sm:p-5 border border-white/80 hover:border-sky-300 shadow-[0_4px_20px_rgba(35,115,185,0.06)] transition-all min-w-0 relative overflow-hidden group"
                     >
-                        <div className="flex items-center justify-between gap-2 mb-2.5 sm:mb-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 sm:mb-3 min-w-0">
                             <div
                                 className={`h-9 w-9 sm:h-11 sm:w-11 rounded-xl sm:rounded-2xl ${card.iconBg} ${card.iconColor} ${card.borderColor} border flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 shadow-sm`}
                             >
                                 <card.icon size={18} className="sm:w-[22px] sm:h-[22px]" />
                             </div>
-                            <div className="text-[24px] sm:text-[30px] font-black text-[#182B36] tracking-tighter leading-none">
+                            <div className="min-w-0 max-w-full text-[clamp(1.25rem,1.8vw,1.875rem)] font-black text-[#182B36] tracking-tighter leading-tight text-right break-words">
                                 {card.value}
                             </div>
                         </div>
