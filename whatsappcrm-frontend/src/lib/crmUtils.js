@@ -103,9 +103,11 @@ export const ROLE_ROUTE_ALLOWLIST = {
 export const canAccessRoute = (role, pathname = '') => {
     const key = normalizeRoleKey(role);
     const normalized = (key === 'CUSTOMER_ADMIN') ? 'ADMIN' : key;
-    if (normalized === 'SUPER_ADMIN') return true;
     const segments = String(pathname || '').split('/').filter(Boolean);
     const moduleSlug = segments[1] || segments[0] || 'dashboard';
+    if (normalized === 'SUPER_ADMIN') {
+        return !['leads', 'my-leads'].includes(moduleSlug);
+    }
     const allowSet = ROLE_ROUTE_ALLOWLIST[normalized];
     if (!allowSet) return false;
     return allowSet.has(moduleSlug);
