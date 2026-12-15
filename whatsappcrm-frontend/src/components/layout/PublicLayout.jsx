@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, useState } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Bot, X, Send, Menu, MapPin } from 'lucide-react';
@@ -6,6 +6,7 @@ import { Bot, X, Send, Menu, MapPin } from 'lucide-react';
 import useAppStore from '../../store/useStore';
 import { DEFAULT_BRANDING } from '../../lib/brandingUtils';
 import '../../styles/glassmorphismLanding.css';
+import RouteLoading from '../ui/RouteLoading';
 
 const PublicLayout = () => {
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -110,7 +111,9 @@ const PublicLayout = () => {
 
             {/* Main Content Area */}
             <main className="flex-1 pt-20">
-                <Outlet />
+                <Suspense fallback={<RouteLoading />}>
+                    <Outlet />
+                </Suspense>
             </main>
 
             {/* Footer - Translucent Frosted Glass */}

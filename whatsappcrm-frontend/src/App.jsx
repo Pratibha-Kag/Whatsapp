@@ -1,36 +1,37 @@
-import React from 'react'
+import React, { lazy, Suspense } from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import PageLayout from './components/layout/PageLayout'
 import RoleRouteGuard from './components/auth/RoleRouteGuard'
 import useAppStore, { getRolePath } from './store/useStore'
 import { ToastContainer } from './components/ui/Toast'
+import RouteLoading from './components/ui/RouteLoading'
 
-// Simple MVP Pages
-import LoginPage from './pages/auth/LoginPage'
-import SimpleDashboard from './pages/SimpleDashboard'
-import SimpleLeads from './pages/SimpleLeads'
-import SimpleInbox from './pages/SimpleInbox'
-import Reports from './pages/Reports'
-import Users from './pages/Users'
-import Settings from './pages/Settings'
-import Integrations from './pages/Integrations'
-import SalesAgent from './pages/SalesAgent'
-import Contacts from './pages/Contacts'
-import Comments from './pages/Comments'
-import MetaAds from './pages/MetaAds'
-import Notifications from './pages/Notifications'
-import Customers from './pages/Customers'
-import CustomerWallet from './pages/CustomerWallet'
-import SuperAdminBilling from './pages/SuperAdminBilling'
-import LeadSources from './pages/LeadSources'
-import ExternalSoftwareIntegrations from './pages/ExternalSoftwareIntegrations'
-import GoogleScraper from './pages/GoogleScraper'
-import MetaTechPartnerOnboarding from './pages/MetaTechPartnerOnboarding'
-import PrivacyPolicy from './pages/public/PrivacyPolicy'
-import RefundPolicy from './pages/public/RefundPolicy'
-import TermsAndConditions from './pages/public/TermsAndConditions'
-import BusinessInfo from './pages/public/BusinessInfo'
+// Load screens on demand instead of shipping every page in the initial bundle.
+const LoginPage = lazy(() => import('./pages/auth/LoginPage'))
+const SimpleDashboard = lazy(() => import('./pages/SimpleDashboard'))
+const SimpleLeads = lazy(() => import('./pages/SimpleLeads'))
+const SimpleInbox = lazy(() => import('./pages/SimpleInbox'))
+const Reports = lazy(() => import('./pages/Reports'))
+const Users = lazy(() => import('./pages/Users'))
+const Settings = lazy(() => import('./pages/Settings'))
+const Integrations = lazy(() => import('./pages/Integrations'))
+const SalesAgent = lazy(() => import('./pages/SalesAgent'))
+const Contacts = lazy(() => import('./pages/Contacts'))
+const Comments = lazy(() => import('./pages/Comments'))
+const MetaAds = lazy(() => import('./pages/MetaAds'))
+const Notifications = lazy(() => import('./pages/Notifications'))
+const Customers = lazy(() => import('./pages/Customers'))
+const CustomerWallet = lazy(() => import('./pages/CustomerWallet'))
+const SuperAdminBilling = lazy(() => import('./pages/SuperAdminBilling'))
+const LeadSources = lazy(() => import('./pages/LeadSources'))
+const ExternalSoftwareIntegrations = lazy(() => import('./pages/ExternalSoftwareIntegrations'))
+const GoogleScraper = lazy(() => import('./pages/GoogleScraper'))
+const MetaTechPartnerOnboarding = lazy(() => import('./pages/MetaTechPartnerOnboarding'))
+const PrivacyPolicy = lazy(() => import('./pages/public/PrivacyPolicy'))
+const RefundPolicy = lazy(() => import('./pages/public/RefundPolicy'))
+const TermsAndConditions = lazy(() => import('./pages/public/TermsAndConditions'))
+const BusinessInfo = lazy(() => import('./pages/public/BusinessInfo'))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -43,8 +44,8 @@ const queryClient = new QueryClient({
 })
 
 import PublicLayout from './components/layout/PublicLayout'
-import HomePage from './pages/public/HomePage'
-import ContactPage from './pages/public/ContactPage'
+const HomePage = lazy(() => import('./pages/public/HomePage'))
+const ContactPage = lazy(() => import('./pages/public/ContactPage'))
 
 function AppRoutes() {
   const { isAuthenticated, role } = useAppStore()
@@ -72,11 +73,13 @@ function AppRoutes() {
         <Route
           path="/login"
           element={
-            hasSession ? (
-              <Navigate to={`/${activeRolePath}/dashboard`} replace />
-            ) : (
-              <LoginPage />
-            )
+            <Suspense fallback={<RouteLoading />}>
+              {hasSession ? (
+                <Navigate to={`/${activeRolePath}/dashboard`} replace />
+              ) : (
+                <LoginPage />
+              )}
+            </Suspense>
           }
         />
 

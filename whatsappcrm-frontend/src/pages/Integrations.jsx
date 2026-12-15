@@ -25,7 +25,7 @@ const Integrations = () => {
     } = useAppStore();
     const {
         getAccountForCustomer,
-        fetchInboxData,
+        fetchChannels,
         connectAccount,
         disconnectAccount,
         setIsConnectModalOpen,
@@ -46,12 +46,12 @@ const Integrations = () => {
 
     useEffect(() => {
         if (!apiMode) return;
-        fetchInboxData().catch(() => {});
+        fetchChannels(scopedTenantId).catch(() => {});
         fetchCustomers().catch(() => {});
         if (scopedTenantId && scopedTenantId !== 'All' && scopedTenantId !== '__unassigned__') {
             fetchLeadSources(scopedTenantId).catch(() => {});
         }
-    }, [apiMode, scopedTenantId, fetchInboxData, fetchCustomers, fetchLeadSources]);
+    }, [apiMode, scopedTenantId, fetchChannels, fetchCustomers, fetchLeadSources]);
 
     const handleConnectMetaPages = async () => {
         if (!apiMode) {
