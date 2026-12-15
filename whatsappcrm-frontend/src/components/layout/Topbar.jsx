@@ -231,7 +231,7 @@ const Topbar = () => {
                 </div>
             </div>
 
-            {/* Center: Search Bar + Instant Role-Scoped Quick Results */}
+            {/* Center: Search Bar + Instant Role-Scoped Quick Results
             <div className="hidden md:flex flex-1 max-w-[380px] lg:max-w-[260px] xl:max-w-[380px] 2xl:max-w-[440px] relative mx-2 xl:mx-4">
                 <div className={`w-full flex items-center gap-3 transition-colors rounded-[12px] px-3 py-1.5 group cursor-text ${
                     isGlassTopbar
@@ -364,7 +364,7 @@ const Topbar = () => {
                         </div>
                     </>
                 )}
-            </div>
+            </div> */}
 
             {/* Right: User Actions */}
             <div className="flex items-center justify-end gap-2 sm:gap-3 shrink-0">
