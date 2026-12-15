@@ -246,11 +246,11 @@ const LoginPage = () => {
         }
     }
 
-    const handleDemoLogin = async (demoAccount) => {
+    const handleDemoLogin = (demoAccount) => {
         setFieldErrors({})
         setFeedback(null)
 
-        if (isApiAuthEnabled() && import.meta.env.DEV) {
+        if (isApiAuthEnabled()) {
             const apiDemoCredentials = {
                 SUPER_ADMIN: { email: 'superadmin@whatsappcrm.local', password: 'ChangeMe@12345' },
                 ADMIN: { email: 'admin@whatsappcrm.local', password: 'ChangeMe@12345' },
@@ -259,49 +259,16 @@ const LoginPage = () => {
             const targetCred = apiDemoCredentials[demoAccount.roleKey] || apiDemoCredentials.SUPER_ADMIN
             setEmail(targetCred.email)
             setPassword(targetCred.password)
-            setIsLoading(true)
-            try {
-                await performApiLogin(targetCred.email, targetCred.password)
-                return
-            } catch (err) {
-                const msg = err?.message || 'Login failed. Please check backend server.'
-                setFeedback({ type: 'error', message: msg })
-                toast.error(msg)
-                return
-            } finally {
-                setIsLoading(false)
-            }
+            return
         }
 
         const normalizedEmail = demoAccount.email.toLowerCase()
         const matchedCred = mockDemoCredentials.find(
             (cred) => cred.email.toLowerCase() === normalizedEmail
         )
-        const existingProfile = mockUsers.find(
-            (u) => u.email.toLowerCase() === normalizedEmail
-        )
 
         setEmail(demoAccount.email)
         setPassword(matchedCred?.password || 'Demo@123')
-        setIsLoading(true)
-
-        try {
-            await new Promise((resolve) => setTimeout(resolve, 250))
-            const roleKey = matchedCred?.role || existingProfile?.role || demoAccount.roleKey
-            completeLoginSession(
-                roleKey,
-                existingProfile,
-                matchedCred,
-                demoAccount.email,
-                demoAccount.role
-            )
-        } catch {
-            const msg = 'Demo login failed. Please try again.'
-            setFeedback({ type: 'error', message: msg })
-            toast.error(msg)
-        } finally {
-            setIsLoading(false)
-        }
     }
 
     const subtitleText =
@@ -504,7 +471,7 @@ const LoginPage = () => {
                                 <Loader2 className="animate-spin" size={16} />
                             ) : (
                                 <>
-                                    <span>Initialize Access</span>
+                                    <span>Login</span>
                                     <ArrowRight
                                         className="group-hover:translate-x-1 transition-transform"
                                         size={16}
