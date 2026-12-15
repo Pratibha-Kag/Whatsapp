@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { Suspense } from 'react'
 import Sidebar from './Sidebar'
 import Topbar from './Topbar'
 import useAppStore, { normalizeRoleKey } from '../../store/useStore'
@@ -6,6 +6,7 @@ import { cn } from '../../lib/utils'
 import { Outlet } from 'react-router-dom'
 import '../../styles/glassmorphismLanding.css'
 import '../../styles/glassmorphismAdmin.css'
+import RouteLoading from '../ui/RouteLoading'
 
 const PageLayout = () => {
     const { sidebarCollapsed, mobileMenuOpen, role } = useAppStore()
@@ -37,7 +38,9 @@ const PageLayout = () => {
                         mobileMenuOpen ? "overflow-hidden lg:overflow-y-auto" : "overflow-y-auto"
                     )}
                 >
-                    <Outlet />
+                    <Suspense fallback={<RouteLoading />}>
+                        <Outlet />
+                    </Suspense>
                 </main>
             </div>
         </div>

@@ -185,6 +185,26 @@ const useWhatsAppStore = create((set, get) => ({
         return items;
     },
 
+    fetchChannels: async (customerId = null) => {
+        if (!isApiAuthEnabled()) return [];
+        const query = customerId && customerId !== 'All' && customerId !== 'platform'
+            ? `?customerId=${encodeURIComponent(customerId)}`
+            : '';
+        const res = await apiRequest(`/channels${query}`);
+        const channelList = Array.isArray(res?.data) ? res.data : [];
+        const nextAccountsByCustomer = { ...get().accountsByCustomer };
+        let primaryAccount = get().account;
+
+        channelList.forEach((channel) => {
+            const normalized = normalizeApiChannel(channel);
+            if (channel.customerId) nextAccountsByCustomer[channel.customerId] = normalized;
+            if ((channel.channelType || channel.channel) === 'WhatsApp') primaryAccount = normalized;
+        });
+
+        set({ accountsByCustomer: nextAccountsByCustomer, account: primaryAccount });
+        return channelList;
+    },
+
     fetchInboxData: async (customerId = null) => {
         if (!isApiAuthEnabled()) return;
         set({ loadingInbox: true, inboxError: null });

@@ -1,23 +1,27 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import useAppStore, { normalizeRoleKey } from '../store/useStore';
-import SuperAdminDashboard from './SuperAdminDashboard';
-import CustomerAdminDashboard from './CustomerAdminDashboard';
-import AgentDashboard from './AgentDashboard';
+import RouteLoading from '../components/ui/RouteLoading';
+
+const SuperAdminDashboard = lazy(() => import('./SuperAdminDashboard'));
+const CustomerAdminDashboard = lazy(() => import('./CustomerAdminDashboard'));
+const AgentDashboard = lazy(() => import('./AgentDashboard'));
 
 const SimpleDashboard = () => {
     const { role } = useAppStore();
     const roleKey = normalizeRoleKey(role);
 
+    let DashboardPage = AgentDashboard;
     if (roleKey === 'SUPER_ADMIN') {
-        return <SuperAdminDashboard />;
+        DashboardPage = SuperAdminDashboard;
+    } else if (roleKey === 'ADMIN' || roleKey === 'CUSTOMER_ADMIN') {
+        DashboardPage = CustomerAdminDashboard;
     }
 
-    if (roleKey === 'ADMIN' || roleKey === 'CUSTOMER_ADMIN') {
-        return <CustomerAdminDashboard />;
-    }
-
-    // Role is AGENT (consolidated from Customer Support and Counselor)
-    return <AgentDashboard />;
+    return (
+        <Suspense fallback={<RouteLoading />}>
+            <DashboardPage />
+        </Suspense>
+    );
 };
 
 export default SimpleDashboard;
