@@ -390,17 +390,37 @@ const GoogleScraper = () => {
                     return;
                 }
 
+                const extractionStartedAt = Date.now();
                 setScrapeProgress(35);
                 setScrapeStatusMessage(`Job queued (${searchObj.id.slice(0, 8)}). Waiting for Go scraper worker...`);
 
                 pollTimerRef.current = setInterval(async () => {
                     try {
+                        const elapsedSec = Math.max(1, Math.floor((Date.now() - extractionStartedAt) / 1000));
+                        if (elapsedSec > 360) {
+                            if (pollTimerRef.current) {
+                                clearInterval(pollTimerRef.current);
+                                pollTimerRef.current = null;
+                            }
+                            setScrapeProgress(0);
+                            setIsScraping(false);
+                            const timeoutMsg = 'Extraction took longer than expected. Check Scraper Execution History or retry.';
+                            setScrapeStatusMessage(timeoutMsg);
+                            toast.warning(timeoutMsg);
+                            return;
+                        }
+
                         const latest = await pollGooglePlacesSearch(searchObj.id, activeCustomerId);
                         if (!latest) return;
 
-                        if (latest.status === 'Working') {
-                            setScrapeProgress(65);
-                            setScrapeStatusMessage('Go scraper is extracting Google Maps listings & contact details...');
+                        if (latest.status === 'Queued') {
+                            const queuedPct = Math.min(50, 35 + Math.floor(elapsedSec / 6));
+                            setScrapeProgress(queuedPct);
+                            setScrapeStatusMessage(`Job queued (${searchObj.id.slice(0, 8)}). Waiting for Go scraper worker... (${elapsedSec}s)`);
+                        } else if (latest.status === 'Working') {
+                            const workingPct = Math.min(94, 65 + Math.floor(elapsedSec / 6));
+                            setScrapeProgress(workingPct);
+                            setScrapeStatusMessage(`Go scraper is extracting Google Maps listings & contact details... (${elapsedSec}s)`);
                         } else if (latest.status === 'Completed') {
                             if (pollTimerRef.current) {
                                 clearInterval(pollTimerRef.current);
