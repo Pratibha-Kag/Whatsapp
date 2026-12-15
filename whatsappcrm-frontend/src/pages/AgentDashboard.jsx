@@ -572,43 +572,66 @@ const AgentDashboard = () => {
                         </div>
 
                         <div className="space-y-2.5 sm:space-y-3">
-                            {[
-                                {
-                                    name: 'Priya Sharma',
-                                    score: 94,
-                                    status: 'Qualified',
-                                    inquiry: 'Fee Due & Reminder Policy',
-                                    time: '2m ago',
-                                },
-                                {
-                                    name: 'Omar Farooq',
-                                    score: 87,
-                                    status: 'Engaged',
-                                    inquiry: 'Appointment Scheduling',
-                                    time: '5m ago',
-                                },
-                                {
-                                    name: 'Fatima Al-Zahra',
-                                    score: 91,
-                                    status: 'Qualified',
-                                    inquiry: 'External Software Sync',
-                                    time: '12m ago',
-                                },
-                            ].map((session, idx) => (
-                                <div key={idx} className="glass-card-subtle p-3 sm:p-3.5 rounded-xl border border-white/80 space-y-1.5 shadow-sm">
-                                    <div className="flex flex-wrap justify-between items-center gap-1.5">
-                                        <p className="text-xs font-bold text-[#182B36] break-words">{session.name}</p>
-                                        <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
-                                            {session.status} • {session.score}%
-                                        </span>
+                            {(() => {
+                                const liveSessions = isApiAuthEnabled()
+                                    ? workspaceLeads
+                                          .filter((l) => l.stage === 'Qualified' || l.stage === 'Follow-up' || l.stage === 'Converted')
+                                          .slice(0, 3)
+                                          .map((l) => ({
+                                              name: l.name || l.phone || 'Lead',
+                                              score: l.stage === 'Converted' ? 100 : l.stage === 'Qualified' ? 90 : 75,
+                                              status: l.stage || 'Qualified',
+                                              inquiry: l.source ? `Source: ${l.source}` : 'WhatsApp Lead',
+                                              time: l.updatedAt ? new Date(l.updatedAt).toLocaleDateString() : 'Active',
+                                          }))
+                                    : [
+                                          {
+                                              name: 'Priya Sharma',
+                                              score: 94,
+                                              status: 'Qualified',
+                                              inquiry: 'Fee Due & Reminder Policy',
+                                              time: '2m ago',
+                                          },
+                                          {
+                                              name: 'Omar Farooq',
+                                              score: 87,
+                                              status: 'Engaged',
+                                              inquiry: 'Appointment Scheduling',
+                                              time: '5m ago',
+                                          },
+                                          {
+                                              name: 'Fatima Al-Zahra',
+                                              score: 91,
+                                              status: 'Qualified',
+                                              inquiry: 'External Software Sync',
+                                              time: '12m ago',
+                                          },
+                                      ];
+
+                                if (liveSessions.length === 0) {
+                                    return (
+                                        <div className="glass-card-subtle p-4 rounded-xl border border-white/80 text-center text-xs font-semibold text-[#627D98]">
+                                            No AI telemetry sessions recorded yet.
+                                        </div>
+                                    );
+                                }
+
+                                return liveSessions.map((session, idx) => (
+                                    <div key={idx} className="glass-card-subtle p-3 sm:p-3.5 rounded-xl border border-white/80 space-y-1.5 shadow-sm">
+                                        <div className="flex flex-wrap justify-between items-center gap-1.5">
+                                            <p className="text-xs font-bold text-[#182B36] break-words">{session.name}</p>
+                                            <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
+                                                {session.status} • {session.score}%
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] font-semibold text-[#334E68] break-words">{session.inquiry}</p>
+                                        <div className="flex justify-between items-center gap-2 text-[10px] font-bold text-[#627D98] pt-0.5">
+                                            <span>AI Confidence: {session.score}%</span>
+                                            <span className="shrink-0">{session.time}</span>
+                                        </div>
                                     </div>
-                                    <p className="text-[11px] font-semibold text-[#334E68] break-words">{session.inquiry}</p>
-                                    <div className="flex justify-between items-center gap-2 text-[10px] font-bold text-[#627D98] pt-0.5">
-                                        <span>AI Confidence: {session.score}%</span>
-                                        <span className="shrink-0">{session.time}</span>
-                                    </div>
-                                </div>
-                            ))}
+                                ));
+                            })()}
                         </div>
                     </div>
 

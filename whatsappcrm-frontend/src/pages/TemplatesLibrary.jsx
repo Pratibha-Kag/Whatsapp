@@ -7,6 +7,7 @@ import {
     HelpCircle, Check, RotateCcw
 } from 'lucide-react';
 import useWhatsAppTemplateStore from '../store/useWhatsAppTemplateStore';
+import useWhatsAppStore from '../store/useWhatsAppStore';
 import { apiRequest, isApiAuthEnabled } from '../services/api';
 import WhatsAppTemplatePreviewModal from '../components/whatsapp/templates/WhatsAppTemplatePreviewModal';
 import WhatsAppTemplateEditorModal from '../components/whatsapp/templates/WhatsAppTemplateEditorModal';
@@ -33,6 +34,8 @@ const TemplatesLibrary = () => {
         resetToDefaults,
         getStats
     } = useWhatsAppTemplateStore();
+    const { account } = useWhatsAppStore();
+    const isWhatsAppConnected = !isApiAuthEnabled() || Boolean(account?.connected);
 
     const [languageFilter, setLanguageFilter] = useState('All');
     const [currentPage, setCurrentPage] = useState(1);
@@ -236,26 +239,26 @@ const TemplatesLibrary = () => {
                     <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-4 w-full sm:w-auto divide-y divide-sky-100/80 sm:divide-y-0">
                         <div className="flex items-center justify-between sm:justify-start gap-2 min-w-0">
                             <span className="text-[#486581] sm:text-slate-400 font-semibold shrink-0">Phone Quality Rating</span>
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-bold bg-emerald-500/10 text-emerald-600 sm:text-emerald-400 border border-emerald-500/25 whitespace-nowrap shrink-0">
-                                <span className="w-2 h-2 rounded-full bg-emerald-500 sm:bg-emerald-400 animate-pulse shrink-0"></span>
-                                High (Green)
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-bold border whitespace-nowrap shrink-0 ${isWhatsAppConnected ? 'bg-emerald-500/10 text-emerald-600 sm:text-emerald-400 border-emerald-500/25' : 'bg-amber-500/10 text-amber-600 sm:text-amber-400 border-amber-500/25'}`}>
+                                <span className={`w-2 h-2 rounded-full shrink-0 ${isWhatsAppConnected ? 'bg-emerald-500 sm:bg-emerald-400 animate-pulse' : 'bg-amber-500 sm:bg-amber-400'}`}></span>
+                                {isWhatsAppConnected ? 'High (Green)' : 'Pending Connection'}
                             </span>
                         </div>
                         <div className="hidden sm:block text-slate-600">•</div>
                         <div className="flex items-center justify-between sm:justify-start gap-2 pt-2.5 sm:pt-0 min-w-0">
                             <span className="text-[#486581] sm:text-slate-400 font-semibold shrink-0">Messaging Tier Limit</span>
                             <span className="px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-sans sm:font-mono font-bold bg-sky-500/10 text-sky-700 sm:text-sky-400 border border-sky-500/25 whitespace-nowrap shrink-0">
-                                <span className="sm:hidden">Tier 2 · 10,000/24h</span>
-                                <span className="hidden sm:inline">Tier 2 (10,000 / 24h rolling)</span>
+                                <span className="sm:hidden">{isWhatsAppConnected ? 'Tier 2 · 10,000/24h' : 'Not Active'}</span>
+                                <span className="hidden sm:inline">{isWhatsAppConnected ? 'Tier 2 (10,000 / 24h rolling)' : 'Connect WhatsApp to activate'}</span>
                             </span>
                         </div>
                         <div className="hidden sm:block text-slate-600">•</div>
                         <div className="flex items-center justify-between sm:justify-start gap-2 pt-2.5 sm:pt-0 min-w-0">
                             <span className="text-[#486581] sm:text-slate-400 font-semibold shrink-0">Meta WABA Status</span>
-                            <span className="text-emerald-600 sm:text-emerald-400 text-[11px] sm:text-xs font-bold sm:font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+                            <span className={`text-[11px] sm:text-xs font-bold sm:font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${isWhatsAppConnected ? 'text-emerald-600 sm:text-emerald-400' : 'text-amber-600 sm:text-amber-400'}`}>
                                 <CheckCircle2 size={13} className="shrink-0" />
-                                <span className="sm:hidden">Cloud API Connected</span>
-                                <span className="hidden sm:inline">Official Cloud API Connected</span>
+                                <span className="sm:hidden">{isWhatsAppConnected ? 'Cloud API Connected' : 'Disconnected'}</span>
+                                <span className="hidden sm:inline">{isWhatsAppConnected ? 'Official Cloud API Connected' : 'WhatsApp Disconnected'}</span>
                             </span>
                         </div>
                     </div>

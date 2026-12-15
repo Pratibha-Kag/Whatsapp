@@ -600,9 +600,11 @@ const Contacts = () => {
                                                     setSelectedContact(contact);
                                                     setActiveTab('Profile');
                                                 }}
-                                                className="glass-btn-secondary h-[32px] min-w-[78px] px-3 rounded-xl text-xs font-bold transition-all inline-flex items-center justify-center gap-1.5 shadow-sm shrink-0"
+                                                aria-label={`View ${contact.name}`}
+                                                title="View Contact"
+                                                className="glass-btn-secondary h-[32px] w-[32px] rounded-xl text-xs font-bold transition-all inline-flex items-center justify-center shadow-sm shrink-0"
                                             >
-                                                <Eye size={14} /> <span>View</span>
+                                                <Eye size={14} />
                                             </button>
                                         </div>
                                     </div>
@@ -740,9 +742,11 @@ const Contacts = () => {
                                                                 setSelectedContact(contact);
                                                                 setActiveTab('Profile');
                                                             }}
-                                                            className="glass-btn-secondary px-3 py-1.5 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-1.5 shadow-sm"
+                                                            aria-label={`View ${contact.name}`}
+                                                            title="View Contact"
+                                                            className="glass-btn-secondary p-1.5 rounded-xl text-xs font-bold transition-all inline-flex items-center justify-center shadow-sm"
                                                         >
-                                                            <Eye size={14} /> <span>View</span>
+                                                            <Eye size={14} />
                                                         </button>
                                                         {!isAgent && (
                                                             <>

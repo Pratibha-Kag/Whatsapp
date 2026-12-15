@@ -188,7 +188,7 @@ const GoogleScraper = () => {
     const pollTimerRef = useRef(null);
 
     const activeCustomer = useMemo(() => {
-        return customers.find((c) => c.id === activeCustomerId) || customers[0] || { id: 'cust-001', companyName: 'Apex Digital Solutions' };
+        return customers.find((c) => c.id === activeCustomerId) || customers[0] || selectedAccount || { id: activeCustomerId || '', companyName: 'Workspace' };
     }, [customers, activeCustomerId]);
 
     useEffect(() => {
@@ -221,15 +221,17 @@ const GoogleScraper = () => {
                 customerName: activeCustomer.companyName,
                 status: 'disconnected',
                 accountName: `${activeCustomer.companyName} Profile`,
-                googleEmail: `admin@${String(activeCustomer.companyName || 'demo').toLowerCase().replace(/\s+/g, '')}.com`,
-                placeId: 'ChIJ-DEMO-PLACE-ID-01',
-                locationName: `${activeCustomer.companyName} Branch`,
-                category: 'Digital Marketing & IT',
-                address: 'Main Commercial Plaza, Sector 4, Mumbai, MH 400001',
-                phone: '+91 98200 12345',
-                website: 'https://example.com',
-                rating: 4.8,
-                reviewCount: 95,
+                googleEmail: isApiAuthEnabled()
+                    ? ''
+                    : `admin@${String(activeCustomer.companyName || 'demo').toLowerCase().replace(/\s+/g, '')}.com`,
+                placeId: isApiAuthEnabled() ? '' : 'ChIJ-DEMO-PLACE-ID-01',
+                locationName: isApiAuthEnabled() ? '' : `${activeCustomer.companyName} Branch`,
+                category: isApiAuthEnabled() ? '' : 'Digital Marketing & IT',
+                address: isApiAuthEnabled() ? '' : 'Main Commercial Plaza, Sector 4, Mumbai, MH 400001',
+                phone: isApiAuthEnabled() ? '' : '+91 98200 12345',
+                website: isApiAuthEnabled() ? '' : 'https://example.com',
+                rating: isApiAuthEnabled() ? 0 : 4.8,
+                reviewCount: isApiAuthEnabled() ? 0 : 95,
                 isVerified: false,
                 lastSync: 'Not synced yet',
             }

@@ -102,9 +102,9 @@ const Integrations = () => {
     };
 
     // Telegram Bot State (F5: TG-1 to TG-4)
-    const [tgConnected, setTgConnected] = useState(true);
-    const [tgBotToken, setTgBotToken] = useState('7129384751:AAF-98kL1qZ4uN2_ExampleTokenEncrypted');
-    const [tgBotUsername, setTgBotUsername] = useState('@ApexCRM_bot');
+    const [tgConnected, setTgConnected] = useState(!isApiAuthEnabled());
+    const [tgBotToken, setTgBotToken] = useState(isApiAuthEnabled() ? '' : '7129384751:AAF-98kL1qZ4uN2_ExampleTokenEncrypted');
+    const [tgBotUsername, setTgBotUsername] = useState(isApiAuthEnabled() ? '' : '@ApexCRM_bot');
     const [showQrModal, setShowQrModal] = useState(false);
     const [showRateLimitModal, setShowRateLimitModal] = useState(false);
     const [copiedLink, setCopiedLink] = useState(false);

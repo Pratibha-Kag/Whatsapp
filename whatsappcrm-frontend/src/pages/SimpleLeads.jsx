@@ -1025,7 +1025,7 @@ const SimpleLeads = () => {
                                     <div className="flex items-start gap-2 text-slate-400 min-w-0">
                                         <Building2 size={12} className="text-indigo-400 shrink-0 mt-0.5" />
                                         <span className="text-indigo-300 font-semibold break-words min-w-0">
-                                            {lead.companyName || 'Apex Digital Solutions'}
+                                            {lead.companyName || selectedAccount?.companyName || '—'}
                                             <span className="text-slate-400 font-normal"> • {lead.country || 'Global'}</span>
                                         </span>
                                     </div>
@@ -1192,7 +1192,7 @@ const SimpleLeads = () => {
                                             <div className="flex items-center gap-1.5 text-indigo-300 font-semibold">
                                                 <Building2 size={12} className="shrink-0" />
                                                 <span>
-                                                    {lead.companyName || 'Apex Digital Solutions'}
+                                                    {lead.companyName || selectedAccount?.companyName || '—'}
                                                     <span className="text-slate-400 font-normal"> • {lead.country || 'Global'}</span>
                                                 </span>
                                             </div>
