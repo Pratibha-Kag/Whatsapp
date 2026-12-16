@@ -353,7 +353,7 @@ const HomePage = () => {
             {/* --- FEATURES GRID --- */}
             <section className="py-8 md:py-16 relative border-t border-white/70">
                 <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 md:gap-12 items-center">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 md:gap-12 items-stretch">
                         <div className="space-y-4 md:space-y-6">
                             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full glass-pill text-[#0085F5] text-xs font-semibold tracking-wide">
                                 <Activity size={12} /> Enterprise Grade
@@ -387,8 +387,8 @@ const HomePage = () => {
                             </div>
                         </div>
                         
-                        <div className="relative">
-                            <div className="glass-card rounded-[28px] p-5 sm:p-7 relative">
+                        <div className="relative h-full">
+                            <div className="glass-card rounded-[28px] p-5 sm:p-7 relative h-full">
                                 <div className="flex flex-col sm:flex-row sm:justify-between items-start sm:items-center gap-2.5 sm:gap-3 mb-5 sm:mb-6 border-b border-white/60 pb-3.5">
                                     <div className="min-w-0">
                                         <h3 className="font-bold text-base text-[#182B36]">Pipeline Overview</h3>

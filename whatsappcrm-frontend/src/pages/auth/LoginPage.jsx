@@ -277,19 +277,19 @@ const LoginPage = () => {
             : 'Business Automation Platform'
 
     return (
-        <div className="glassmorphism-landing-root glassmorphism-page-bg login-page-root min-h-[100dvh] lg:h-screen flex flex-col lg:flex-row items-center justify-center p-4 sm:p-6 relative overflow-x-hidden overflow-y-auto lg:overflow-hidden text-[#182B36] font-sans selection:bg-[#0085F5]/20">
+        <div className="glassmorphism-landing-root glassmorphism-page-bg login-page-root min-h-[100dvh] lg:h-screen flex flex-col lg:flex-row items-center justify-start lg:justify-center p-4 sm:p-6 relative overflow-x-hidden overflow-y-auto lg:overflow-hidden text-[#182B36] font-sans selection:bg-[#0085F5]/20">
             <div className="w-full max-w-md lg:max-w-5xl mx-auto flex flex-col lg:block relative z-10">
-                <Link
-                    to="/"
-                    aria-label="Back to landing page"
-                    className="self-start mb-3 lg:mb-0 lg:fixed lg:top-6 lg:left-6 z-20 inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl bg-white/75 hover:bg-white border border-white/90 text-[#182B36] hover:text-[#0085F5] text-xs font-bold backdrop-blur-md shadow-sm transition-all"
-                >
-                    <ArrowLeft size={16} />
-                    <span className="hidden sm:inline">Back to Home</span>
-                </Link>
                 <div className="w-full grid grid-cols-1 lg:grid-cols-[1fr,400px] gap-0 lg:gap-16 items-center">
                     {/* Left Side: Branding */}
                     <div className="hidden lg:block space-y-8">
+                        <Link
+                            to="/"
+                            aria-label="Back to landing page"
+                            className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl bg-white/75 hover:bg-white border border-white/90 text-[#182B36] hover:text-[#0085F5] text-xs font-bold backdrop-blur-md shadow-sm transition-all"
+                        >
+                            <ArrowLeft size={16} />
+                            <span>Back to Home</span>
+                        </Link>
                         <div className="space-y-6">
                         <div className="flex items-center gap-3">
                             {activeBranding.logoDataUrl && (
@@ -334,6 +334,14 @@ const LoginPage = () => {
                     <div className="text-center md:text-left flex flex-col gap-1.5 md:gap-1">
                         {/* Mobile Logo & Brand (visible only on mobile/tablet) */}
                         <div className="flex flex-col items-center gap-1 lg:hidden mb-3">
+                            <Link
+                                to="/"
+                                aria-label="Back to landing page"
+                                className="self-start mb-2 inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-xl bg-white/75 hover:bg-white border border-white/90 text-[#182B36] hover:text-[#0085F5] text-xs font-bold backdrop-blur-md shadow-sm transition-all"
+                            >
+                                <ArrowLeft size={16} />
+                                <span>Back to Home</span>
+                            </Link>
                             {activeBranding.logoDataUrl && (
                                 <img
                                     src={activeBranding.logoDataUrl}

@@ -77,13 +77,13 @@ const ContactPage = () => {
                     </motion.p>
                 </div>
 
-                <div className="flex flex-col lg:flex-row gap-6 md:gap-12 lg:gap-24">
+                <div className="flex flex-col lg:flex-row items-stretch gap-6 md:gap-12 lg:gap-24">
                     {/* Contact Info */}
                     <motion.div 
                         initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.2 }}
                         className="w-full lg:w-1/3 space-y-6 md:space-y-8"
                     >
-                        <div className="glass-card p-5 md:p-8 rounded-3xl">
+                        <div className="glass-card p-5 md:p-8 rounded-3xl h-full">
                             <h3 className="text-xl font-black text-[#102536] tracking-tight mb-4 md:mb-6">Contact Information</h3>
                             <div className="space-y-4 md:space-y-6">
                                 <div className="flex items-start gap-4">
@@ -122,7 +122,7 @@ const ContactPage = () => {
                         initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.3 }}
                         className="w-full lg:w-2/3"
                     >
-                        <div className="glass-card p-5 md:p-12 rounded-3xl relative overflow-hidden">
+                        <div className="glass-card p-5 md:p-12 rounded-3xl relative overflow-hidden h-full">
                             <form onSubmit={handleSubmit} className="space-y-4 md:space-y-6 relative z-10">
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6">
                                     <div>
