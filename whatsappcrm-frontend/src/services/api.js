@@ -23,6 +23,7 @@ async function refreshAccessToken() {
     refreshPromise = fetch(`${API_BASE_URL}/auth/refresh`, {
       method: 'POST',
       credentials: 'include',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
     })
       .then(async (res) => {
@@ -65,6 +66,7 @@ async function request(method, url, body, options = {}) {
   const response = await fetch(`${API_BASE_URL}${normalizedUrl}`, {
     method,
     credentials: 'include',
+    cache: 'no-store',
     headers,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
@@ -106,6 +108,7 @@ export async function apiDownloadText(url, _retried = false) {
   const res = await fetch(`${API_BASE_URL}${normalizedUrl}`, {
     method: 'GET',
     credentials: 'include',
+    cache: 'no-store',
     headers,
   });
   if (res.status === 401 && !_retried) {
