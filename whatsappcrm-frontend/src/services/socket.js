@@ -4,6 +4,10 @@ import { getAccessToken, isApiAuthEnabled } from './api';
 let socketInstance = null;
 
 function resolveSocketBaseUrl() {
+  const explicitSocketUrl = (import.meta.env.VITE_SOCKET_URL || '').trim();
+  if (explicitSocketUrl) {
+    return explicitSocketUrl.replace(/\/+$/, '');
+  }
   const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api/v1').trim();
   if (apiBase.startsWith('http://') || apiBase.startsWith('https://')) {
     return apiBase.replace(/\/api\/v1\/?$/i, '');
