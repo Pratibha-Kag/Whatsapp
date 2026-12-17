@@ -223,7 +223,7 @@ const Integrations = () => {
                             className="h-11 w-full bg-[#0085F5] text-white rounded-xl text-[11px] font-bold uppercase tracking-widest hover:bg-[#0070D0] transition-colors flex items-center justify-center gap-2 mt-auto shadow-sm"
                         >
                             <Link2 size={14} />
-                            {apiMode ? 'Connect WhatsApp Cloud API' : 'Connect via Embedded Signup'}
+                            {apiMode ? 'Connect WhatsApp (Coexistence)' : 'Connect via Embedded Signup'}
                         </button>
                     )}
                 </div>
