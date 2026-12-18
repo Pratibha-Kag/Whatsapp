@@ -3314,7 +3314,27 @@ const useAppStore = create((set, get) => {
             return items;
         },
 
-        importGoogleBusinessesToLeads: async (customerId, businessIds, duplicateStrategy = 'skip') => {
+        fetchGooglePlacesQuota: async (customerId) => {
+            if (!isApiAuthEnabled()) return null;
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                : '';
+            const res = await apiRequest(`/google-places/quota${query}`);
+            return res?.data || null;
+        },
+
+        fetchGoogleBusinessDetails: async (customerId, businessId) => {
+            if (!isApiAuthEnabled()) return null;
+            const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
+            const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
+                ? `?customerId=${encodeURIComponent(resolvedTenant)}`
+                : '';
+            const res = await apiRequest(`/google-places/businesses/${encodeURIComponent(businessId)}/details${query}`);
+            return res?.data || null;
+        },
+
+        importGoogleBusinessesToLeads: async (customerId, businessIds, duplicateStrategy = 'skip', compliance = {}) => {
             if (!isApiAuthEnabled()) return null;
             const resolvedTenant = customerId || get().selectedAccount?.id || get().user?.customerId;
             const query = resolvedTenant && resolvedTenant !== 'All' && resolvedTenant !== 'platform'
@@ -3325,6 +3345,7 @@ const useAppStore = create((set, get) => {
                 body: {
                     businessIds,
                     duplicateStrategy,
+                    ...(compliance?.optInRecorded ? { optInRecorded: true, optInText: compliance.optInText } : {}),
                 },
             });
             const summary = res?.data || { imported: 0, updated: 0, skippedNoPhone: 0, duplicates: 0, failed: 0 };

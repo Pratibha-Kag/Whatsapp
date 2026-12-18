@@ -297,15 +297,26 @@ const CampaignDetailsModal = () => {
                                 </div>
                             </div>
 
-                            <WhatsAppTemplatePreview
-                                template={templateSnapshot || {
-                                    header: 'Broadcast Notice',
-                                    body: 'Standard campaign broadcast template.',
-                                    footer: 'Customer Relations Team'
-                                }}
-                                customVariables={renderedCustomVariables}
-                                showHeader={true}
-                            />
+                            {selectedCampaign.channel === 'Telegram' ? (
+                                <div className="p-4 bg-[#111318] rounded-xl border border-[#2D333B] space-y-2">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                                        Telegram Broadcast Message
+                                    </div>
+                                    <div className="bg-[#1C1F26] border border-[#2D333B] rounded-lg p-3 text-xs text-slate-100 whitespace-pre-wrap break-words">
+                                        {description || 'No message body'}
+                                    </div>
+                                </div>
+                            ) : (
+                                <WhatsAppTemplatePreview
+                                    template={templateSnapshot || {
+                                        header: 'Broadcast Notice',
+                                        body: 'Standard campaign broadcast template.',
+                                        footer: 'Customer Relations Team'
+                                    }}
+                                    customVariables={renderedCustomVariables}
+                                    showHeader={true}
+                                />
+                            )}
                         </div>
 
                         {/* Right Column: Recipient Tracking Table (8 cols) */}

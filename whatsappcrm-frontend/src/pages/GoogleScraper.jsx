@@ -174,6 +174,7 @@ const GoogleScraper = () => {
         pollGooglePlacesSearch,
         runGooglePlacesSearch,
         fetchGoogleExtractedBusinesses,
+        fetchGooglePlacesQuota,
         importGoogleBusinessesToLeads,
         exportGoogleBusinessesCsv,
         addScraperExecution,
@@ -186,6 +187,7 @@ const GoogleScraper = () => {
     const [explicitCustomerId, setExplicitCustomerId] = useState('cust-001');
     const activeCustomerId = resolveScopedCustomerId(role, selectedAccount, explicitCustomerId, user);
     const pollTimerRef = useRef(null);
+    const [placesQuota, setPlacesQuota] = useState(null);
 
     const activeCustomer = useMemo(() => {
         return customers.find((c) => c.id === activeCustomerId) || customers[0] || selectedAccount || { id: activeCustomerId || '', companyName: 'Workspace' };
@@ -202,7 +204,10 @@ const GoogleScraper = () => {
         fetchGoogleExtractedBusinesses(activeCustomerId).catch((err) => {
             toast.error(err?.message || 'Failed to load extracted businesses');
         });
-    }, [fetchGoogleBusinessProfile, fetchGooglePlacesSearches, fetchGoogleExtractedBusinesses, activeCustomerId]);
+        fetchGooglePlacesQuota(activeCustomerId).then((q) => {
+            if (q) setPlacesQuota(q);
+        }).catch(() => {});
+    }, [fetchGoogleBusinessProfile, fetchGooglePlacesSearches, fetchGoogleExtractedBusinesses, fetchGooglePlacesQuota, activeCustomerId]);
 
     useEffect(() => {
         return () => {
@@ -384,11 +389,21 @@ const GoogleScraper = () => {
                     extractEmails: true,
                 });
                 const searchObj = res?.search || res;
+                if (res?.provider === 'official_places_api') {
+                    setScrapeProgress(100);
+                    setIsScraping(false);
+                    const count = Array.isArray(res?.results) ? res.results.length : (searchObj?.totalFound ?? 0);
+                    setScrapeStatusMessage(`Official Google Places API returned ${count} place(s). Powered by Google.`);
+                    await fetchGoogleExtractedBusinesses(activeCustomerId).catch(() => {});
+                    fetchGooglePlacesQuota(activeCustomerId).then((q) => { if (q) setPlacesQuota(q); }).catch(() => {});
+                    toast.success(`Found ${count} place(s) via Official Google Places API (Powered by Google)`);
+                    return;
+                }
                 if (!res?.configured || !searchObj?.id) {
                     setScrapeProgress(0);
                     setIsScraping(false);
-                    setScrapeStatusMessage('Go Scraper sidecar (GOOGLE_SCRAPER_URL) is not configured on backend.');
-                    toast.info('Configure GOOGLE_SCRAPER_URL=http://127.0.0.1:8080 in backend .env to run live extraction.');
+                    setScrapeStatusMessage('Google Places API or Scraper sidecar is not configured on backend.');
+                    toast.info('Configure GOOGLE_PLACES_API_KEY (official) or GOOGLE_SCRAPER_URL in backend .env.');
                     return;
                 }
 

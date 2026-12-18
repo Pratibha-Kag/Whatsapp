@@ -25,9 +25,12 @@ const Integrations = () => {
     } = useAppStore();
     const {
         getAccountForCustomer,
+        getTelegramAccountForCustomer,
         fetchChannels,
         connectAccount,
         disconnectAccount,
+        connectTelegramBot,
+        disconnectTelegramBot,
         setIsConnectModalOpen,
         setIsDisconnectModalOpen,
     } = useWhatsAppStore();
@@ -101,10 +104,16 @@ const Integrations = () => {
         }
     };
 
-    // Telegram Bot State (F5: TG-1 to TG-4)
-    const [tgConnected, setTgConnected] = useState(!isApiAuthEnabled());
-    const [tgBotToken, setTgBotToken] = useState(isApiAuthEnabled() ? '' : '7129384751:AAF-98kL1qZ4uN2_ExampleTokenEncrypted');
-    const [tgBotUsername, setTgBotUsername] = useState(isApiAuthEnabled() ? '' : '@ApexCRM_bot');
+    // Telegram Bot State (Phase 4: Real API integration when apiMode is enabled)
+    const telegramAccount = getTelegramAccountForCustomer(scopedTenantId);
+    const [simTgConnected, setSimTgConnected] = useState(false);
+    const [tgBotTokenInput, setTgBotTokenInput] = useState('');
+    const [isConnectingTelegram, setIsConnectingTelegram] = useState(false);
+    const [showTgDisconnectModal, setShowTgDisconnectModal] = useState(false);
+    const tgConnected = apiMode ? Boolean(telegramAccount?.connected) : simTgConnected;
+    const tgBotUsername = apiMode
+        ? (telegramAccount?.phone || '@not_connected')
+        : '@ApexCRM_bot';
     const [showQrModal, setShowQrModal] = useState(false);
     const [showRateLimitModal, setShowRateLimitModal] = useState(false);
     const [copiedLink, setCopiedLink] = useState(false);
@@ -112,12 +121,57 @@ const Integrations = () => {
     const [rateLimits, setRateLimits] = useState({
         perChatRate: '1 msg/sec',
         perGroupRate: '20 msg/min',
-        bulkQueueRate: '30 msg/sec',
+        bulkQueueRate: '25 msg/sec',
         retryOn429: true,
         markUnreachableOnBlock: true,
     });
 
-    const optInLink = `https://t.me/${tgBotUsername.replace('@', '')}?start=optin_${encodeURIComponent('apex-digital')}`;
+    const cleanTgHandle = tgBotUsername.replace(/^@/, '');
+    const optInLink = tgConnected && cleanTgHandle && cleanTgHandle !== 'not_connected'
+        ? `https://t.me/${cleanTgHandle}`
+        : `https://t.me/${cleanTgHandle}?start=optin_${encodeURIComponent(scopedTenantId || 'workspace')}`;
+
+    const handleConnectTelegram = async () => {
+        if (!apiMode) {
+            setSimTgConnected(true);
+            toast.success('Telegram Bot connected (Demo Mode).');
+            return;
+        }
+        if (!tgBotTokenInput.trim()) {
+            toast.error('Please enter your Telegram Bot Token.');
+            return;
+        }
+        setIsConnectingTelegram(true);
+        try {
+            const connected = await connectTelegramBot(tgBotTokenInput.trim(), scopedTenantId);
+            setTgBotTokenInput('');
+            toast.success(`Telegram Bot ${connected?.phone || ''} verified and connected!`);
+        } catch (err) {
+            toast.error(err?.message || 'Failed to verify and connect Telegram bot.');
+        } finally {
+            setIsConnectingTelegram(false);
+        }
+    };
+
+    const handleConfirmDisconnectTelegram = async () => {
+        if (!apiMode) {
+            setSimTgConnected(false);
+            setShowTgDisconnectModal(false);
+            toast.info('Telegram Bot disconnected.');
+            return;
+        }
+        setIsConnectingTelegram(true);
+        try {
+            await disconnectTelegramBot(scopedTenantId);
+            setTgBotTokenInput('');
+            setShowTgDisconnectModal(false);
+            toast.info('Telegram Bot disconnected.');
+        } catch (err) {
+            toast.error(err?.message || 'Failed to disconnect Telegram bot.');
+        } finally {
+            setIsConnectingTelegram(false);
+        }
+    };
 
     const handleCopyLink = () => {
         navigator.clipboard.writeText(optInLink);
@@ -242,67 +296,99 @@ const Integrations = () => {
                                 <span className="text-[11px] text-sky-400 font-mono truncate block">{tgBotUsername}</span>
                             </div>
                         </div>
-                        {tgConnected && (
+                        {tgConnected ? (
                             <span className="shrink-0 !text-[10px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-md uppercase tracking-wider h-fit mt-1 whitespace-nowrap">
-                                Connected (Simulated)
+                                Connected
+                            </span>
+                        ) : (
+                            <span className="shrink-0 !text-[10px] font-bold text-slate-400 bg-slate-500/10 border border-slate-500/20 px-2.5 py-1 rounded-md uppercase tracking-wider h-fit mt-1 whitespace-nowrap">
+                                Disconnected
                             </span>
                         )}
                     </div>
                     <p className="text-slate-400 text-[13px] leading-relaxed mb-4 flex-1">
-                        Connect bot token. Supports automated trigger recipes, interactive buttons, chat opt-in links, QR access, and rate-limited dispatch.
+                        Connect your Telegram Bot Token (via BotFather). Supports /start subscriber opt-in, QR links, and rate-limited text broadcasts.
                     </p>
 
                     <div className="space-y-3 mt-auto">
-                        <div className="bg-[#111318] p-3 rounded-xl border border-[#2D333B] space-y-2">
-                            <div className="flex items-center justify-between text-xs">
-                                <span className="text-slate-400 font-semibold">Opt-in Link</span>
-                                <button
-                                    type="button"
-                                    onClick={handleCopyLink}
-                                    className="text-[11px] text-[#0085F5] hover:underline flex items-center gap-1 font-bold"
-                                >
-                                    {copiedLink ? <Check size={12} /> : <Copy size={12} />}
-                                    <span>{copiedLink ? 'Copied' : 'Copy Link'}</span>
-                                </button>
+                        {!tgConnected && (
+                            <div>
+                                <label className="block text-[11px] text-slate-400 font-semibold mb-1">
+                                    Telegram Bot Token
+                                </label>
+                                <input
+                                    type="password"
+                                    autoComplete="off"
+                                    value={tgBotTokenInput}
+                                    onChange={(e) => setTgBotTokenInput(e.target.value)}
+                                    placeholder="123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
+                                    className="w-full h-10 bg-[#111318] border border-[#2D333B] focus:border-[#229ED9] rounded-xl px-3 text-xs text-white placeholder-slate-500 outline-none font-mono"
+                                />
                             </div>
-                            <div className="text-[11px] text-slate-300 font-mono truncate bg-[#1C1F26] p-1.5 rounded border border-[#2D333B]">
-                                {optInLink}
-                            </div>
-                        </div>
+                        )}
 
-                        <div className="grid grid-cols-2 gap-2">
-                            <button
-                                type="button"
-                                onClick={() => setShowQrModal(true)}
-                                className="h-10 rounded-xl bg-[#111318] hover:bg-[#16181D] border border-[#2D333B] hover:border-sky-400 text-xs font-bold text-sky-300 flex items-center justify-center gap-1.5 transition"
-                            >
-                                <QrCode size={14} />
-                                <span>Opt-in QR</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setShowRateLimitModal(true)}
-                                className="h-10 rounded-xl bg-[#111318] hover:bg-[#16181D] border border-[#2D333B] hover:border-indigo-400 text-xs font-bold text-indigo-300 flex items-center justify-center gap-1.5 transition"
-                            >
-                                <Sliders size={14} />
-                                <span>Rate Limits</span>
-                            </button>
-                        </div>
+                        {tgConnected && (
+                            <>
+                                <div className="bg-[#111318] p-3 rounded-xl border border-[#2D333B] space-y-2">
+                                    <div className="flex items-center justify-between text-xs">
+                                        <span className="text-slate-400 font-semibold">Opt-in Link</span>
+                                        <button
+                                            type="button"
+                                            onClick={handleCopyLink}
+                                            className="text-[11px] text-[#0085F5] hover:underline flex items-center gap-1 font-bold"
+                                        >
+                                            {copiedLink ? <Check size={12} /> : <Copy size={12} />}
+                                            <span>{copiedLink ? 'Copied' : 'Copy Link'}</span>
+                                        </button>
+                                    </div>
+                                    <div className="text-[11px] text-slate-300 font-mono truncate bg-[#1C1F26] p-1.5 rounded border border-[#2D333B]">
+                                        {optInLink}
+                                    </div>
+                                </div>
 
-                        <button 
+                                <div className="grid grid-cols-2 gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowQrModal(true)}
+                                        className="h-10 rounded-xl bg-[#111318] hover:bg-[#16181D] border border-[#2D333B] hover:border-sky-400 text-xs font-bold text-sky-300 flex items-center justify-center gap-1.5 transition"
+                                    >
+                                        <QrCode size={14} />
+                                        <span>Opt-in QR</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowRateLimitModal(true)}
+                                        className="h-10 rounded-xl bg-[#111318] hover:bg-[#16181D] border border-[#2D333B] hover:border-indigo-400 text-xs font-bold text-indigo-300 flex items-center justify-center gap-1.5 transition"
+                                    >
+                                        <Sliders size={14} />
+                                        <span>Rate Limits</span>
+                                    </button>
+                                </div>
+                            </>
+                        )}
+
+                        <button
                             type="button"
+                            disabled={isConnectingTelegram}
                             onClick={() => {
-                                setTgConnected((prev) => !prev);
-                                toast.info(`Telegram Bot ${tgConnected ? 'Disconnected' : 'Connected & Verified'}`);
+                                if (tgConnected) {
+                                    setShowTgDisconnectModal(true);
+                                } else {
+                                    handleConnectTelegram();
+                                }
                             }}
-                            className={`h-11 w-full rounded-xl text-[11px] font-bold uppercase tracking-widest transition-colors flex items-center justify-center gap-2 ${
+                            className={`h-11 w-full rounded-xl text-[11px] font-bold uppercase tracking-widest transition-colors flex items-center justify-center gap-2 disabled:opacity-60 ${
                                 tgConnected
                                     ? 'bg-transparent text-slate-300 border border-[#2D333B] hover:bg-[#2D333B] max-sm:bg-rose-50/95 max-sm:!text-rose-700 max-sm:!border-rose-300 max-sm:hover:bg-rose-100 max-sm:shadow-sm'
                                     : 'bg-[#229ED9] text-white hover:bg-[#1C8CC2] shadow-sm'
                             }`}
                         >
                             <Link2 size={14} />
-                            {tgConnected ? 'Disconnect Bot' : 'Verify & Connect Bot'}
+                            {isConnectingTelegram
+                                ? 'Processing...'
+                                : tgConnected
+                                ? 'Disconnect Bot'
+                                : 'Verify & Connect Bot'}
                         </button>
                     </div>
                 </div>
@@ -499,6 +585,40 @@ const Integrations = () => {
                         >
                             Save Settings
                         </button>
+                    </div>
+                </div>
+            )}
+
+            {/* Telegram Disconnect Confirmation Modal */}
+            {showTgDisconnectModal && (
+                <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+                    <div className="bg-[#1C1F26] border border-[#2D333B] rounded-3xl p-6 max-w-sm w-full space-y-4 shadow-2xl text-white">
+                        <div className="flex items-center justify-between">
+                            <h3 className="font-bold text-base">Disconnect Telegram Bot</h3>
+                            <button type="button" onClick={() => setShowTgDisconnectModal(false)} className="text-slate-400 hover:text-white p-1">
+                                <X size={18} />
+                            </button>
+                        </div>
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                            Are you sure you want to disconnect <span className="font-mono text-sky-400">{tgBotUsername}</span>? This will remove its webhook and stop Telegram broadcasts until reconnected.
+                        </p>
+                        <div className="flex items-center gap-2 pt-2">
+                            <button
+                                type="button"
+                                onClick={() => setShowTgDisconnectModal(false)}
+                                className="flex-1 py-2.5 rounded-xl bg-[#111318] border border-[#2D333B] text-xs font-bold text-slate-300 hover:text-white"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                disabled={isConnectingTelegram}
+                                onClick={handleConfirmDisconnectTelegram}
+                                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white disabled:opacity-60"
+                            >
+                                {isConnectingTelegram ? 'Disconnecting...' : 'Disconnect'}
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

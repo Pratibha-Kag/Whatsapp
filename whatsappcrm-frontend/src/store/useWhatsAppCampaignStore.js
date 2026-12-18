@@ -12,10 +12,11 @@ const normalizeApiCampaign = (c) => {
     const delivered = c.deliveredCount ?? 0;
     const read = c.readCount ?? 0;
     const failed = c.failedCount ?? 0;
+    const isTelegram = c.channel === 'Telegram';
     return {
         ...c,
-        templateName: c.template?.title || c.template?.name || c.templateName || 'WhatsApp Template',
-        templateCategory: c.template?.category || c.templateCategory || 'Marketing',
+        templateName: c.template?.title || c.template?.name || c.templateName || (isTelegram ? 'Telegram Text Broadcast' : 'WhatsApp Template'),
+        templateCategory: c.template?.category || c.templateCategory || (isTelegram ? 'Telegram' : 'Marketing'),
         recipients,
         stats: c.stats || {
             sent,
@@ -113,10 +114,22 @@ const useWhatsAppCampaignStore = create((set, get) => ({
     }),
 
     // Details Modal Controls
-    openDetailsModal: (campaign) => set({
-        selectedCampaign: campaign,
-        isDetailsModalOpen: true
-    }),
+    openDetailsModal: async (campaign) => {
+        set({
+            selectedCampaign: campaign,
+            isDetailsModalOpen: true
+        });
+        if (isApiAuthEnabled() && campaign?.id) {
+            try {
+                const res = await apiRequest(`/campaigns/${campaign.id}`);
+                if (res?.data) {
+                    set({ selectedCampaign: normalizeApiCampaign(res.data) });
+                }
+            } catch {
+                // Keep initial summary if detail fetch fails
+            }
+        }
+    },
     closeDetailsModal: () => set({
         selectedCampaign: null,
         isDetailsModalOpen: false
@@ -142,12 +155,52 @@ const useWhatsAppCampaignStore = create((set, get) => ({
         isCancelModalOpen: false
     }),
 
+    estimateCampaignCost: async (payload) => {
+        if (!isApiAuthEnabled()) {
+            const count = Number(payload?.recipientsCount || 0);
+            const unitPrice = payload?.channel === 'Telegram' ? 0 : 0.045;
+            return {
+                totalMatching: count,
+                optedInCount: count,
+                suppressedCount: 0,
+                pricingCategory: 'Marketing',
+                unitPrice,
+                estimatedTotalCost: Number((count * unitPrice).toFixed(4)),
+                currency: 'USD',
+                walletBalance: 9999,
+                sufficientBalance: true,
+            };
+        }
+        const res = await apiRequest('/campaigns/estimate', {
+            method: 'POST',
+            body: payload,
+        });
+        return res?.data;
+    },
+
+    sendTestCampaignMessage: async (payload) => {
+        if (!isApiAuthEnabled()) {
+            return { ok: true, phone: payload?.phone, externalMessageId: `demo-test-${Date.now()}` };
+        }
+        const res = await apiRequest('/campaigns/test-send', {
+            method: 'POST',
+            body: payload,
+        });
+        return res?.data;
+    },
+
     // Campaign CRUD & Execution
     createCampaign: async (campaignData) => {
         if (isApiAuthEnabled()) {
-            const recipients = (campaignData.recipients || [])
-                .filter((r) => r.consentStatus !== 'Opted Out')
-                .map((r) => ({ name: r.name || 'Recipient', phone: r.phone }));
+            const useServerSegment = Boolean(
+                campaignData.segment &&
+                (campaignData.audienceSource === 'CONTACTS_FILTER' || campaignData.audienceSource === 'CRM_GROUP')
+            );
+            const recipients = useServerSegment
+                ? []
+                : (campaignData.recipients || [])
+                    .filter((r) => r.consentStatus !== 'Opted Out')
+                    .map((r) => ({ name: r.name || 'Recipient', phone: r.phone }));
             const payload = {
                 ...(campaignData.customerId && campaignData.customerId !== 'All' && campaignData.customerId !== 'platform'
                     ? { customerId: campaignData.customerId }
@@ -158,9 +211,12 @@ const useWhatsAppCampaignStore = create((set, get) => ({
                 description: campaignData.description || null,
                 type: campaignData.type || 'Bulk',
                 audienceSource: campaignData.audienceSource || 'GROUP',
+                ...(campaignData.telegramAudienceMode ? { telegramAudienceMode: campaignData.telegramAudienceMode } : {}),
                 audienceGroupName: campaignData.audienceGroupName || null,
                 scheduledFor: campaignData.scheduledFor || null,
                 timezone: campaignData.timezone || null,
+                ...(campaignData.segment ? { segment: campaignData.segment } : {}),
+                ...(campaignData.variableMappings ? { variableMappings: { mappings: campaignData.variableMappings } } : {}),
                 ...(recipients.length > 0 ? { recipients } : {}),
             };
             const res = await apiRequest('/campaigns', {

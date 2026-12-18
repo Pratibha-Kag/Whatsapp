@@ -33,6 +33,7 @@ import { toast } from '../components/ui/Toast';
 
 const CHANNEL_BADGES = {
     WhatsApp: { bg: 'bg-emerald-500/12 text-emerald-700 border-emerald-500/25', short: 'WA' },
+    Telegram: { bg: 'bg-sky-500/12 text-sky-700 border-sky-500/25', short: 'TG' },
     Facebook: { bg: 'bg-blue-500/12 text-[#0085F5] border-blue-500/25', short: 'f' },
     'Meta Ads': { bg: 'bg-blue-500/12 text-[#0085F5] border-blue-500/25', short: 'M' },
     'Google Ads': { bg: 'bg-amber-500/12 text-amber-700 border-amber-500/25', short: 'G' },
@@ -43,7 +44,12 @@ const CHANNEL_BADGES = {
 const Contacts = () => {
     const navigate = useNavigate();
     const { role, user, selectedAccount, contacts, leads, customers, fetchContacts, fetchLeads, fetchCustomers, addContact, updateContact, deleteContact, bulkImportContacts } = useAppStore();
-    const { openOrCreateConversationForLead } = useWhatsAppStore();
+    const {
+        openOrCreateConversationForLead,
+        telegramSubscribersByCustomer,
+        loadingTelegramSubscribers,
+        fetchTelegramSubscribers,
+    } = useWhatsAppStore();
 
     const normalizedRole = normalizeRoleKey(role);
     const isSuperAdmin = normalizedRole === 'SUPER_ADMIN';
@@ -109,6 +115,31 @@ const Contacts = () => {
 
     const scopedCustomerId = resolveScopedCustomerId(role, selectedAccount, customerFilter, user);
 
+    useEffect(() => {
+        if (!isApiAuthEnabled() || channelFilter !== 'Telegram') return;
+        fetchTelegramSubscribers(scopedCustomerId).catch(() => {});
+    }, [channelFilter, scopedCustomerId, fetchTelegramSubscribers]);
+
+    const telegramSubKey =
+        scopedCustomerId && scopedCustomerId !== 'All' && scopedCustomerId !== 'platform'
+            ? scopedCustomerId
+            : '__default__';
+    const telegramSubscriberRows = useMemo(() => {
+        const list = telegramSubscribersByCustomer?.[telegramSubKey] || [];
+        return list.map((sub) => ({
+            id: sub.contactId || sub.conversationId || `tg-${sub.chatId}`,
+            customerId: scopedCustomerId,
+            name: sub.name || `Telegram User (${sub.chatId})`,
+            phone: `Chat ID: ${sub.chatId}`,
+            email: '',
+            channel: 'Telegram',
+            source: 'Telegram /start',
+            label: sub.consentStatus === 'Opted_In' ? 'Opted In' : sub.consentStatus,
+            consentStatus: sub.consentStatus || 'Opted_In',
+            lastContactedAt: sub.lastActiveAt || null,
+        }));
+    }, [telegramSubscribersByCustomer, telegramSubKey, scopedCustomerId]);
+
     const scopedBaseContacts = useMemo(() => {
         if (scopedCustomerId === '__unassigned__') return [];
         const byTenant = scopedCustomerId === 'All'
@@ -128,7 +159,11 @@ const Contacts = () => {
     }, [contacts, leads, scopedCustomerId, isAgent, user?.id]);
 
     const channelOptions = useMemo(
-        () => ['All', ...new Set(scopedBaseContacts.map((c) => c.channel).filter(Boolean))],
+        () => [
+            'All',
+            'Telegram',
+            ...new Set(scopedBaseContacts.map((c) => c.channel).filter((ch) => Boolean(ch) && ch !== 'Telegram')),
+        ],
         [scopedBaseContacts]
     );
     const labelOptions = useMemo(
@@ -138,7 +173,10 @@ const Contacts = () => {
 
     const filteredContacts = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
-        return scopedBaseContacts.filter((c) => {
+        const sourceRows = channelFilter === 'Telegram' && isApiAuthEnabled()
+            ? telegramSubscriberRows
+            : scopedBaseContacts;
+        return sourceRows.filter((c) => {
             if (channelFilter !== 'All' && c.channel !== channelFilter) return false;
             if (labelFilter !== 'All' && c.label !== labelFilter) return false;
             if (q) {
@@ -152,7 +190,7 @@ const Contacts = () => {
             }
             return true;
         });
-    }, [scopedBaseContacts, channelFilter, labelFilter, searchQuery]);
+    }, [scopedBaseContacts, telegramSubscriberRows, channelFilter, labelFilter, searchQuery]);
 
     const totalPages = Math.max(1, Math.ceil(filteredContacts.length / pageSize));
     const safePage = Math.min(currentPage, totalPages);
@@ -681,10 +719,18 @@ const Contacts = () => {
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-sky-100/50">
-                                {paginatedContacts.length === 0 ? (
+                                {channelFilter === 'Telegram' && loadingTelegramSubscribers ? (
                                     <tr>
                                         <td colSpan={7} className="px-6 py-12 text-center text-sm font-medium text-[#627D98]">
-                                            No contacts match the current search or filters.
+                                            Loading Telegram subscribers...
+                                        </td>
+                                    </tr>
+                                ) : paginatedContacts.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={7} className="px-6 py-12 text-center text-sm font-medium text-[#627D98]">
+                                            {channelFilter === 'Telegram'
+                                                ? 'No opted-in Telegram subscribers found yet. Share your bot link so users can send /start.'
+                                                : 'No contacts match the current search or filters.'}
                                         </td>
                                     </tr>
                                 ) : (

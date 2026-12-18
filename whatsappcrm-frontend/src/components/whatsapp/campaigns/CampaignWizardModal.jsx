@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { 
     X, Check, ChevronRight, ChevronLeft, Send, Calendar, Clock, 
@@ -8,12 +8,25 @@ import {
 import useWhatsAppCampaignStore from '../../../store/useWhatsAppCampaignStore';
 import useWhatsAppAudienceStore from '../../../store/useWhatsAppAudienceStore';
 import useWhatsAppTemplateStore from '../../../store/useWhatsAppTemplateStore';
+import useWhatsAppStore from '../../../store/useWhatsAppStore';
 import WhatsAppTemplateSelector from '../templates/WhatsAppTemplateSelector';
 import WhatsAppTemplatePreview from '../templates/WhatsAppTemplatePreview';
 import CsvCustomerImporter from './CsvCustomerImporter';
 import useAppStore from '../../../store/useStore';
+import { resolveScopedCustomerId } from '../../../lib/crmUtils';
 import { isApiAuthEnabled } from '../../../services/api';
 import { toast } from '../../ui/Toast';
+
+function toScheduledIsoWithTimezone(dateStr, timeStr, tzLabel) {
+    const match = String(tzLabel || '').match(/GMT([+-])(\d{1,2}):(\d{2})/);
+    const offset = match
+        ? `${match[1]}${match[2].padStart(2, '0')}:${match[3]}`
+        : '+00:00';
+    const parsed = new Date(`${dateStr}T${timeStr}:00${offset}`);
+    return Number.isNaN(parsed.getTime())
+        ? `${dateStr}T${timeStr}:00.000Z`
+        : parsed.toISOString();
+}
 
 const TIMEZONE_OPTIONS = [
     'GMT+5:30 (IST - India)',
@@ -30,21 +43,34 @@ const CampaignWizardModal = () => {
         editingCampaign, 
         closeWizard, 
         createCampaign, 
-        updateCampaign 
+        updateCampaign,
+        estimateCampaignCost,
+        sendTestCampaignMessage
     } = useWhatsAppCampaignStore();
 
     const { audiences, groups } = useWhatsAppAudienceStore();
-    const { templates } = useWhatsAppTemplateStore();
-    const { messagePricing } = useAppStore();
+    const { templates, fetchTemplates, loadingTemplates, templatesError } = useWhatsAppTemplateStore();
+    const {
+        telegramSubscribersByCustomer,
+        loadingTelegramSubscribers,
+        fetchTelegramSubscribers,
+    } = useWhatsAppStore();
+    const { messagePricing, contacts, fetchContacts, role, user, selectedAccount } = useAppStore();
+    const scopedCustomerId = resolveScopedCustomerId(role, selectedAccount, 'All', user);
+    const templatesFetchInFlightRef = useRef(false);
 
-    // Wizard Step: 1 = Name & Audience, 2 = Template & Mapping, 3 = Schedule & Launch
+    // Wizard Step: 1 = Name & Audience, 2 = Template/Message, 3 = Schedule & Launch
     const apiMode = isApiAuthEnabled();
     const [currentStep, setCurrentStep] = useState(1);
 
     // Form State
+    const [channel, setChannel] = useState('WhatsApp'); // 'WhatsApp' | 'Telegram'
     const [name, setName] = useState('');
     const [description, setDescription] = useState('');
     const [type, setType] = useState('Bulk'); // 'Bulk' | 'Manual'
+    const [telegramAudienceMode, setTelegramAudienceMode] = useState('SELECTED'); // 'ALL_OPTED_IN' | 'SELECTED'
+    const [selectedTelegramChatIds, setSelectedTelegramChatIds] = useState([]);
+    const [telegramMessage, setTelegramMessage] = useState('');
 
     // Step 2: Audience State
     const [audienceSource, setAudienceSource] = useState('CRM_GROUP'); // 'CRM_GROUP' | 'CSV_IMPORT' | 'MANUAL'
@@ -52,6 +78,12 @@ const CampaignWizardModal = () => {
     const [manualInput, setManualInput] = useState('');
     const [importedRecipients, setImportedRecipients] = useState([]);
     const [selectedRecipients, setSelectedRecipients] = useState([]);
+    const [segmentLabel, setSegmentLabel] = useState('');
+    const [segmentChannel, setSegmentChannel] = useState('');
+    const [segmentSearch, setSegmentSearch] = useState('');
+    const [costEstimate, setCostEstimate] = useState(null);
+    const [testPhone, setTestPhone] = useState('');
+    const [isSendingTest, setIsSendingTest] = useState(false);
 
     // Step 3: Template & Variable Mapping State
     const [selectedTemplateId, setSelectedTemplateId] = useState(null);
@@ -66,11 +98,29 @@ const CampaignWizardModal = () => {
     // Validation State
     const [errors, setErrors] = useState({});
 
+    // Fetch templates when wizard opens without duplicate concurrent requests
+    useEffect(() => {
+        if (!isWizardOpen || !apiMode) return;
+        if (useWhatsAppTemplateStore.getState().loadingTemplates || templatesFetchInFlightRef.current) return;
+        templatesFetchInFlightRef.current = true;
+        Promise.resolve(fetchTemplates(scopedCustomerId)).finally(() => {
+            templatesFetchInFlightRef.current = false;
+        });
+    }, [isWizardOpen, apiMode, scopedCustomerId, fetchTemplates]);
+
+    // Fetch Telegram subscribers when wizard is open in Telegram channel mode
+    useEffect(() => {
+        if (!isWizardOpen || !apiMode || channel !== 'Telegram') return;
+        fetchTelegramSubscribers(scopedCustomerId).catch(() => {});
+    }, [isWizardOpen, apiMode, channel, scopedCustomerId, fetchTelegramSubscribers]);
+
     // Populate editing state if editing an existing campaign or reset to clean defaults
     useEffect(() => {
         if (editingCampaign) {
+            setChannel(editingCampaign.channel === 'Telegram' ? 'Telegram' : 'WhatsApp');
             setName(editingCampaign.name || '');
             setDescription(editingCampaign.description || '');
+            setTelegramMessage(editingCampaign.channel === 'Telegram' ? (editingCampaign.description || '') : '');
             setType(editingCampaign.type || 'Bulk');
             setAudienceSource(editingCampaign.audienceSource || 'CRM_GROUP');
             setSelectedGroup(editingCampaign.audienceGroupName || 'All Contacts');
@@ -99,8 +149,12 @@ const CampaignWizardModal = () => {
             setSelectedRecipients(editingCampaign.recipients || []);
         } else {
             // Defaults for new campaign
+            setChannel('WhatsApp');
             setName('');
             setDescription('');
+            setTelegramAudienceMode('SELECTED');
+            setSelectedTelegramChatIds([]);
+            setTelegramMessage('');
             setType('Bulk');
             setAudienceSource('CRM_GROUP');
             setSelectedGroup('All Contacts');
@@ -120,9 +174,35 @@ const CampaignWizardModal = () => {
         }
     }, [editingCampaign, isWizardOpen]);
 
+    // Fetch CRM contacts when CONTACTS_FILTER segment is selected
+    useEffect(() => {
+        if (isWizardOpen && apiMode && audienceSource === 'CONTACTS_FILTER' && contacts.length === 0) {
+            fetchContacts().catch(() => {});
+        }
+    }, [isWizardOpen, apiMode, audienceSource, contacts.length, fetchContacts]);
+
     // Update selected recipients whenever audience source or store changes
     useEffect(() => {
-        if (audienceSource === 'CRM_GROUP') {
+        if (audienceSource === 'CONTACTS_FILTER') {
+            const q = segmentSearch.trim().toLowerCase();
+            const matched = (contacts || []).filter((c) => {
+                if (c.consentStatus === 'Opted Out' || c.consentStatus === 'Opted_Out') return false;
+                if (segmentLabel && (c.label || '') !== segmentLabel) return false;
+                if (segmentChannel && (c.channel || 'WhatsApp') !== segmentChannel) return false;
+                if (q) {
+                    const hit = (c.name || '').toLowerCase().includes(q) || (c.phone || '').toLowerCase().includes(q);
+                    if (!hit) return false;
+                }
+                return Boolean(c.phone);
+            });
+            setSelectedRecipients(matched.map((c) => ({
+                id: c.id,
+                name: c.name,
+                phone: c.phone,
+                email: c.email,
+                consentStatus: c.consentStatus,
+            })));
+        } else if (audienceSource === 'CRM_GROUP') {
             let matched = [];
             if (selectedGroup === 'All Contacts') {
                 matched = audiences;
@@ -154,7 +234,38 @@ const CampaignWizardModal = () => {
             }).filter(r => r.phone && r.phone.replace(/\D/g, '').length >= 7);
             setSelectedRecipients(parsed);
         }
-    }, [audienceSource, selectedGroup, importedRecipients, manualInput, audiences]);
+    }, [audienceSource, selectedGroup, importedRecipients, manualInput, audiences, contacts, segmentLabel, segmentChannel, segmentSearch]);
+
+    // Refresh server-side cost estimate on Step 3
+    useEffect(() => {
+        if (!isWizardOpen || currentStep !== 3) return;
+        let cancelled = false;
+        const segmentPayload =
+            audienceSource === 'CONTACTS_FILTER'
+                ? {
+                    source: 'CONTACTS_FILTER',
+                    ...(segmentLabel ? { label: segmentLabel } : {}),
+                    ...(segmentChannel ? { channel: segmentChannel } : {}),
+                    ...(segmentSearch.trim() ? { search: segmentSearch.trim() } : {}),
+                }
+                : audienceSource === 'CRM_GROUP'
+                    ? { source: 'AUDIENCE_GROUP', groupName: selectedGroup }
+                    : undefined;
+
+        estimateCampaignCost({
+            templateId: selectedTemplateId || null,
+            channel: 'WhatsApp',
+            ...(segmentPayload ? { segment: segmentPayload } : {}),
+            recipientsCount: selectedRecipients.length,
+        })
+            .then((est) => {
+                if (!cancelled && est) setCostEstimate(est);
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [isWizardOpen, currentStep, selectedTemplateId, audienceSource, selectedGroup, segmentLabel, segmentChannel, segmentSearch, selectedRecipients.length, estimateCampaignCost]);
 
     const activeTemplate = templates.find(t => t.id === selectedTemplateId);
 
@@ -186,6 +297,19 @@ const CampaignWizardModal = () => {
 
     if (!isWizardOpen) return null;
 
+    const telegramSubKey =
+        scopedCustomerId && scopedCustomerId !== 'All' && scopedCustomerId !== 'platform'
+            ? scopedCustomerId
+            : '__default__';
+    const telegramSubscribers = telegramSubscribersByCustomer?.[telegramSubKey] || [];
+    const selectedTelegramSubscribers = telegramSubscribers.filter((s) =>
+        selectedTelegramChatIds.includes(String(s.chatId))
+    );
+    const telegramAudienceCount =
+        telegramAudienceMode === 'ALL_OPTED_IN'
+            ? telegramSubscribers.length
+            : selectedTelegramSubscribers.length;
+
     // Step Validation (3-Step Flow)
     const validateStep = (step) => {
         const newErrors = {};
@@ -194,11 +318,23 @@ const CampaignWizardModal = () => {
             if (!name.trim()) {
                 newErrors.name = 'Campaign name is required.';
             }
-            if (selectedRecipients.length === 0) {
+            if (channel === 'Telegram') {
+                if (telegramAudienceMode === 'SELECTED' && selectedTelegramSubscribers.length === 0) {
+                    newErrors.audience = 'Please select at least 1 opted-in Telegram subscriber.';
+                } else if (telegramAudienceMode === 'ALL_OPTED_IN' && telegramSubscribers.length === 0) {
+                    newErrors.audience = 'No opted-in Telegram subscribers are available yet.';
+                }
+            } else if (selectedRecipients.length === 0) {
                 newErrors.audience = 'Please select or import at least 1 valid recipient.';
             }
         } else if (step === 2) {
-            if (!selectedTemplateId) {
+            if (channel === 'Telegram') {
+                if (!telegramMessage.trim()) {
+                    newErrors.template = 'Telegram broadcast message text is required.';
+                } else if (telegramMessage.trim().length > 4096) {
+                    newErrors.template = 'Telegram message cannot exceed 4096 characters.';
+                }
+            } else if (!selectedTemplateId) {
                 newErrors.template = 'Please select an approved WhatsApp template.';
             } else {
                 templateVariableKeys.forEach(key => {
@@ -266,37 +402,78 @@ const CampaignWizardModal = () => {
         if (!isDraft) {
             if (scheduleType === 'SCHEDULED') {
                 finalStatus = 'Scheduled';
-                scheduledForValue = `${scheduledDate}T${scheduledTime}:00.000Z`;
+                scheduledForValue = toScheduledIsoWithTimezone(scheduledDate, scheduledTime, timezone);
             } else {
                 finalStatus = 'Running';
             }
         }
 
-        const campaignPayload = {
-            name: name.trim() || 'Untitled Campaign',
-            description: description.trim(),
-            type,
-            status: finalStatus,
-            templateId: selectedTemplateId,
-            templateName: activeTemplate?.name || 'WhatsApp Template',
-            templateCategory: activeTemplate?.category || 'Marketing',
-            templateSnapshot: activeTemplate ? {
-                header: activeTemplate.header,
-                body: activeTemplate.body,
-                footer: activeTemplate.footer,
-                buttons: activeTemplate.buttons
-            } : null,
-            variableMappings: mappingsArray,
-            audienceSource,
-            audienceGroupName: audienceSource === 'CRM_GROUP' 
-                ? selectedGroup 
-                : audienceSource === 'CSV_IMPORT' 
-                    ? 'Imported CSV List' 
-                    : 'Manual Numbers',
-            recipients: selectedRecipients,
-            scheduledFor: scheduledForValue,
-            timezone
-        };
+        const segmentPayload =
+            audienceSource === 'CONTACTS_FILTER'
+                ? {
+                    source: 'CONTACTS_FILTER',
+                    ...(segmentLabel ? { label: segmentLabel } : {}),
+                    ...(segmentChannel ? { channel: segmentChannel } : {}),
+                    ...(segmentSearch.trim() ? { search: segmentSearch.trim() } : {}),
+                }
+                : audienceSource === 'CRM_GROUP'
+                    ? { source: 'AUDIENCE_GROUP', groupName: selectedGroup }
+                    : undefined;
+
+        const isTelegram = channel === 'Telegram';
+        const campaignPayload = isTelegram
+            ? {
+                channel: 'Telegram',
+                name: name.trim() || 'Untitled Telegram Broadcast',
+                description: telegramMessage.trim(),
+                type,
+                status: finalStatus,
+                templateId: null,
+                templateName: 'Telegram Text Broadcast',
+                templateCategory: 'Telegram',
+                audienceSource: telegramAudienceMode,
+                telegramAudienceMode,
+                audienceGroupName: telegramAudienceMode === 'ALL_OPTED_IN' ? 'All Opted-In Subscribers' : 'Selected Subscribers',
+                recipients: telegramAudienceMode === 'SELECTED'
+                    ? selectedTelegramSubscribers.map((s) => ({
+                        name: s.name || `Telegram User (${s.chatId})`,
+                        phone: String(s.chatId),
+                        consentStatus: 'Opted In',
+                    }))
+                    : [],
+                totalRecipients: telegramAudienceCount,
+                scheduledFor: scheduledForValue,
+                timezone,
+            }
+            : {
+                channel: 'WhatsApp',
+                name: name.trim() || 'Untitled Campaign',
+                description: description.trim(),
+                type,
+                status: finalStatus,
+                templateId: selectedTemplateId,
+                templateName: activeTemplate?.name || 'WhatsApp Template',
+                templateCategory: activeTemplate?.category || 'Marketing',
+                templateSnapshot: activeTemplate ? {
+                    header: activeTemplate.header,
+                    body: activeTemplate.body,
+                    footer: activeTemplate.footer,
+                    buttons: activeTemplate.buttons
+                } : null,
+                variableMappings: mappingsArray,
+                audienceSource,
+                audienceGroupName: audienceSource === 'CONTACTS_FILTER'
+                    ? (segmentLabel || segmentChannel || 'CRM Contacts Segment')
+                    : audienceSource === 'CRM_GROUP'
+                        ? selectedGroup
+                        : audienceSource === 'CSV_IMPORT'
+                            ? 'Imported CSV List'
+                            : 'Manual Numbers',
+                ...(segmentPayload ? { segment: segmentPayload } : {}),
+                recipients: selectedRecipients,
+                scheduledFor: scheduledForValue,
+                timezone
+            };
 
         if (editingCampaign) {
             updateCampaign(editingCampaign.id, campaignPayload);
@@ -344,7 +521,7 @@ const CampaignWizardModal = () => {
                     <div className="flex items-center justify-between gap-2 min-w-max sm:min-w-[460px]">
                         {[
                             { num: 1, label: 'Name & Audience' },
-                            { num: 2, label: 'Select Template' },
+                            { num: 2, label: channel === 'Telegram' ? 'Compose Message' : 'Select Template' },
                             { num: 3, label: 'Schedule & Launch' }
                         ].map((step, idx) => {
                             const isDone = currentStep > step.num;
@@ -417,12 +594,177 @@ const CampaignWizardModal = () => {
                                 </div>
                                 <div className="flex items-center gap-2 bg-[#1C1F26] px-3.5 py-2.5 rounded-xl border border-[#2D333B] text-xs shrink-0">
                                     <Users className="w-4 h-4 text-[#8B5CF6]" />
-                                    <span>Recipients: <strong className="text-white">{selectedRecipients.length}</strong></span>
+                                    <span>Recipients: <strong className="text-white">{channel === 'Telegram' ? telegramAudienceCount : selectedRecipients.length}</strong></span>
                                 </div>
                             </div>
 
+                            {/* Channel Selector */}
+                            {!editingCampaign && (
+                                <div className="grid grid-cols-2 gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setChannel('WhatsApp');
+                                            setErrors({});
+                                        }}
+                                        className={`p-3 rounded-xl border text-left transition-all ${
+                                            channel === 'WhatsApp'
+                                                ? 'bg-[#25D366]/15 border-[#25D366] text-white'
+                                                : 'bg-[#1C1F26] border-[#2D333B] text-slate-400 hover:text-white'
+                                        }`}
+                                    >
+                                        <p className="text-xs font-bold">WhatsApp Broadcast</p>
+                                        <p className="text-[11px] text-slate-400 mt-0.5">Meta-approved templates &amp; segments</p>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setChannel('Telegram');
+                                            setErrors({});
+                                        }}
+                                        className={`p-3 rounded-xl border text-left transition-all ${
+                                            channel === 'Telegram'
+                                                ? 'bg-sky-500/15 border-sky-500 text-white'
+                                                : 'bg-[#1C1F26] border-[#2D333B] text-slate-400 hover:text-white'
+                                        }`}
+                                    >
+                                        <p className="text-xs font-bold">Telegram Broadcast</p>
+                                        <p className="text-[11px] text-slate-400 mt-0.5">Plain-text broadcast to opted-in subscribers</p>
+                                    </button>
+                                </div>
+                            )}
+
+                            {channel === 'Telegram' ? (
+                                <div className="space-y-4">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setTelegramAudienceMode('ALL_OPTED_IN');
+                                                if (errors.audience) setErrors((prev) => ({ ...prev, audience: null }));
+                                            }}
+                                            className={`p-3.5 rounded-xl border text-left transition-all ${
+                                                telegramAudienceMode === 'ALL_OPTED_IN'
+                                                    ? 'bg-sky-500/15 border-sky-500 text-white'
+                                                    : 'bg-[#1C1F26] border-[#2D333B] text-slate-400 hover:text-white'
+                                            }`}
+                                        >
+                                            <p className="text-xs font-bold">All Opted-In Subscribers</p>
+                                            <p className="text-[11px] text-slate-400 mt-0.5">
+                                                Send to all {telegramSubscribers.length} active opted-in Telegram subscribers
+                                            </p>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setTelegramAudienceMode('SELECTED');
+                                                if (errors.audience) setErrors((prev) => ({ ...prev, audience: null }));
+                                            }}
+                                            className={`p-3.5 rounded-xl border text-left transition-all ${
+                                                telegramAudienceMode === 'SELECTED'
+                                                    ? 'bg-sky-500/15 border-sky-500 text-white'
+                                                    : 'bg-[#1C1F26] border-[#2D333B] text-slate-400 hover:text-white'
+                                            }`}
+                                        >
+                                            <p className="text-xs font-bold">Selected Subscribers</p>
+                                            <p className="text-[11px] text-slate-400 mt-0.5">
+                                                Pick specific opted-in subscribers ({selectedTelegramSubscribers.length} selected)
+                                            </p>
+                                        </button>
+                                    </div>
+
+                                    {telegramAudienceMode === 'SELECTED' && (
+                                        <div className="bg-[#111318] p-4 rounded-2xl border border-[#2D333B] space-y-3">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-xs font-semibold text-slate-300">
+                                                    Opted-In Telegram Subscribers ({telegramSubscribers.length})
+                                                </span>
+                                                {telegramSubscribers.length > 0 && (
+                                                    <div className="flex items-center gap-2 text-[11px]">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setSelectedTelegramChatIds(telegramSubscribers.map((s) => String(s.chatId)))}
+                                                            className="text-sky-400 hover:underline font-semibold"
+                                                        >
+                                                            Select All
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setSelectedTelegramChatIds([])}
+                                                            className="text-slate-400 hover:underline"
+                                                        >
+                                                            Clear
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                            {loadingTelegramSubscribers ? (
+                                                <p className="text-xs text-slate-400 py-4 text-center">Loading Telegram subscribers...</p>
+                                            ) : telegramSubscribers.length === 0 ? (
+                                                <p className="text-xs text-slate-500 py-4 text-center">
+                                                    No opted-in Telegram subscribers found. Connect your bot and have users send /start.
+                                                </p>
+                                            ) : (
+                                                <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                                                    {telegramSubscribers.map((sub) => {
+                                                        const cid = String(sub.chatId);
+                                                        const checked = selectedTelegramChatIds.includes(cid);
+                                                        return (
+                                                            <label
+                                                                key={cid}
+                                                                className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                                                                    checked
+                                                                        ? 'bg-sky-500/10 border-sky-500/40'
+                                                                        : 'bg-[#1C1F26] border-[#2D333B] hover:border-slate-600'
+                                                                }`}
+                                                            >
+                                                                <div className="flex items-center gap-2.5 min-w-0">
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        checked={checked}
+                                                                        onChange={(e) => {
+                                                                            setSelectedTelegramChatIds((prev) =>
+                                                                                e.target.checked
+                                                                                    ? [...prev, cid]
+                                                                                    : prev.filter((id) => id !== cid)
+                                                                            );
+                                                                            if (errors.audience) setErrors((prev) => ({ ...prev, audience: null }));
+                                                                        }}
+                                                                        className="accent-sky-500"
+                                                                    />
+                                                                    <div className="min-w-0">
+                                                                        <p className="text-xs font-semibold text-white truncate">{sub.name}</p>
+                                                                        <p className="text-[11px] font-mono text-slate-400">Chat ID: {cid}</p>
+                                                                    </div>
+                                                                </div>
+                                                                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/20 shrink-0">
+                                                                    Opted In
+                                                                </span>
+                                                            </label>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                            <>
                             {/* Audience Source Tabs */}
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <button
+                                    type="button"
+                                    onClick={() => setAudienceSource('CONTACTS_FILTER')}
+                                    className={`p-3 rounded-xl border text-left transition-all ${
+                                        audienceSource === 'CONTACTS_FILTER'
+                                            ? 'bg-[#8B5CF6]/15 border-[#8B5CF6] text-white'
+                                            : 'bg-[#1C1F26] border-[#2D333B] text-slate-400 hover:text-white'
+                                    }`}
+                                >
+                                    <p className="text-xs font-bold">Segment Contacts</p>
+                                    <p className="text-[11px] text-slate-400 mt-0.5">Filter by label, channel &amp; search</p>
+                                </button>
+
                                 <button
                                     type="button"
                                     onClick={() => setAudienceSource('CRM_GROUP')}
@@ -464,6 +806,43 @@ const CampaignWizardModal = () => {
                             </div>
 
                             {/* Source Content Area */}
+                            {audienceSource === 'CONTACTS_FILTER' && (
+                                <div className="bg-[#111318] p-4 rounded-2xl border border-[#2D333B] space-y-3">
+                                    <label className="block text-xs font-semibold text-slate-300">
+                                        Filter CRM Contacts (Opted-Out Automatically Excluded)
+                                    </label>
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                        <input
+                                            type="text"
+                                            value={segmentSearch}
+                                            onChange={(e) => setSegmentSearch(e.target.value)}
+                                            placeholder="Search name or phone..."
+                                            className="bg-[#1C1F26] border border-[#2D333B] rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-[#8B5CF6]"
+                                        />
+                                        <select
+                                            value={segmentLabel}
+                                            onChange={(e) => setSegmentLabel(e.target.value)}
+                                            className="bg-[#1C1F26] border border-[#2D333B] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#8B5CF6]"
+                                        >
+                                            <option value="">All Labels</option>
+                                            {Array.from(new Set((contacts || []).map((c) => c.label).filter(Boolean))).map((lbl) => (
+                                                <option key={lbl} value={lbl}>{lbl}</option>
+                                            ))}
+                                        </select>
+                                        <select
+                                            value={segmentChannel}
+                                            onChange={(e) => setSegmentChannel(e.target.value)}
+                                            className="bg-[#1C1F26] border border-[#2D333B] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#8B5CF6]"
+                                        >
+                                            <option value="">All Channels</option>
+                                            <option value="WhatsApp">WhatsApp</option>
+                                            <option value="Facebook">Facebook</option>
+                                            <option value="Website">Website</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            )}
+
                             {audienceSource === 'CRM_GROUP' && (
                                 <div className="bg-[#111318] p-4 rounded-2xl border border-[#2D333B] space-y-3">
                                     <label className="block text-xs font-semibold text-slate-300">
@@ -548,6 +927,8 @@ const CampaignWizardModal = () => {
                                     </div>
                                 </div>
                             )}
+                            </>
+                            )}
 
                             {errors.audience && (
                                 <p className="text-rose-400 text-xs flex items-center gap-1.5 mt-2">
@@ -557,9 +938,46 @@ const CampaignWizardModal = () => {
                         </div>
                     )}
 
-                    {/* STEP 2: Template Selection & Variable Mapping */}
+                    {/* STEP 2: Template Selection & Variable Mapping (WhatsApp) OR Plain-Text Message (Telegram) */}
                     {currentStep === 2 && (
                         <div className="space-y-6">
+                            {channel === 'Telegram' ? (
+                                <div className="space-y-4">
+                                    <div>
+                                        <h3 className="text-sm font-bold text-white mb-0.5">Step 2: Compose Telegram Broadcast Message</h3>
+                                        <p className="text-xs text-slate-400">
+                                            Write a plain-text message (up to 4096 characters). No WhatsApp templates are required.
+                                        </p>
+                                    </div>
+                                    <div className="bg-[#111318] border border-[#2D333B] rounded-2xl p-4 space-y-2">
+                                        <div className="flex items-center justify-between text-xs">
+                                            <label className="font-semibold text-slate-300">
+                                                Message Text <span className="text-rose-400">*</span>
+                                            </label>
+                                            <span className={`font-mono text-[11px] ${telegramMessage.length > 4096 ? 'text-rose-400' : 'text-slate-400'}`}>
+                                                {telegramMessage.length} / 4096
+                                            </span>
+                                        </div>
+                                        <textarea
+                                            rows={6}
+                                            maxLength={4096}
+                                            value={telegramMessage}
+                                            onChange={(e) => {
+                                                setTelegramMessage(e.target.value);
+                                                if (errors.template) setErrors((prev) => ({ ...prev, template: null }));
+                                            }}
+                                            placeholder="Enter your Telegram broadcast message..."
+                                            className="w-full bg-[#1C1F26] border border-[#2D333B] focus:border-sky-500 rounded-xl p-3 text-xs text-white placeholder-slate-500 outline-none resize-y"
+                                        />
+                                        {errors.template && (
+                                            <p className="text-rose-400 text-xs flex items-center gap-1.5">
+                                                <AlertCircle className="w-4 h-4" /> {errors.template}
+                                            </p>
+                                        )}
+                                    </div>
+                                </div>
+                            ) : (
+                            <>
                             <div>
                                 <h3 className="text-sm font-bold text-white mb-0.5">Step 2: Select Approved Meta Template &amp; Variables</h3>
                                 <p className="text-xs text-slate-400">
@@ -736,6 +1154,8 @@ const CampaignWizardModal = () => {
                                     </div>
                                 </div>
                             )}
+                            </>
+                            )}
                         </div>
                     )}
 
@@ -856,17 +1276,25 @@ const CampaignWizardModal = () => {
                                                 <span className="font-semibold text-white text-right">{name}</span>
                                             </div>
                                             <div className="py-2 flex justify-between gap-2">
+                                                <span className="text-slate-400">Channel:</span>
+                                                <span className="font-semibold text-white text-right">{channel}</span>
+                                            </div>
+                                            <div className="py-2 flex justify-between gap-2">
                                                 <span className="text-slate-400">Recipients:</span>
                                                 <span className="font-semibold text-white text-right">
-                                                    {selectedRecipients.length} ({audienceSource === 'CRM_GROUP' ? selectedGroup : audienceSource === 'CSV_IMPORT' ? 'CSV Import' : 'Manual Entry'})
+                                                    {channel === 'Telegram'
+                                                        ? `${telegramAudienceCount} (${telegramAudienceMode === 'ALL_OPTED_IN' ? 'All Opted-In Subscribers' : 'Selected Subscribers'})`
+                                                        : `${selectedRecipients.length} (${audienceSource === 'CRM_GROUP' ? selectedGroup : audienceSource === 'CSV_IMPORT' ? 'CSV Import' : 'Manual Entry'})`}
                                                 </span>
                                             </div>
+                                            {channel === 'WhatsApp' && (
                                             <div className="py-2 flex justify-between gap-2">
                                                 <span className="text-slate-400">Template:</span>
                                                 <span className="font-semibold text-[#25D366] text-right">
                                                     {activeTemplate?.name} ({activeTemplate?.category})
                                                 </span>
                                             </div>
+                                            )}
                                             <div className="py-2 flex justify-between gap-2">
                                                 <span className="text-slate-400">Timing:</span>
                                                 <span className="font-semibold text-white text-right">
@@ -880,6 +1308,8 @@ const CampaignWizardModal = () => {
                                         </div>
                                     </div>
 
+                                    {channel === 'WhatsApp' && (
+                                    <>
                                     {/* Cost Estimation Banner */}
                                     <div className="bg-[#1C1F26] p-4 rounded-xl border border-sky-500/30 text-xs space-y-1.5">
                                         <div className="flex items-center justify-between">
@@ -887,41 +1317,86 @@ const CampaignWizardModal = () => {
                                                 <DollarSign className="w-4 h-4 text-sky-400" /> Estimated Broadcast Cost
                                             </span>
                                             <span className="font-mono text-sm font-black text-white">
-                                                ${(selectedRecipients.length * (Number(messagePricing?.[activeTemplate?.category || 'Marketing']?.unitPrice) || 0.045)).toFixed(2)} USD
+                                                ${(costEstimate ? costEstimate.estimatedTotalCost : selectedRecipients.length * (Number(messagePricing?.[activeTemplate?.category || 'Marketing']?.unitPrice) || 0.045)).toFixed(2)} USD
                                             </span>
                                         </div>
                                         <p className="text-[11px] text-slate-400">
-                                            {selectedRecipients.length} recipients &times; ${(Number(messagePricing?.[activeTemplate?.category || 'Marketing']?.unitPrice) || 0.045).toFixed(3)} per message ({activeTemplate?.category || 'Marketing'}). Deducted from Workspace Wallet on launch.
+                                            {costEstimate ? costEstimate.optedInCount : selectedRecipients.length} recipients &times; ${(costEstimate ? costEstimate.unitPrice : (Number(messagePricing?.[activeTemplate?.category || 'Marketing']?.unitPrice) || 0.045)).toFixed(3)} per message ({costEstimate?.pricingCategory || activeTemplate?.category || 'Marketing'}).
+                                            {costEstimate && !costEstimate.sufficientBalance && (
+                                                <span className="block text-amber-400 font-semibold mt-1">
+                                                    Warning: Wallet balance (${costEstimate.walletBalance.toFixed(2)}) is below estimated cost.
+                                                </span>
+                                            )}
                                         </p>
                                     </div>
 
-                                    {!apiMode && (
-                                        <div className="bg-[#16181D] p-3.5 rounded-xl border border-[#2D333B] flex items-center justify-between gap-3 text-xs">
-                                            <div className="flex items-center gap-2">
-                                                <Send className="w-4 h-4 text-indigo-400" />
-                                                <span className="text-slate-300">Test send to admin phone before launch</span>
-                                            </div>
+                                    <div className="bg-[#16181D] p-3.5 rounded-xl border border-[#2D333B] space-y-2 text-xs">
+                                        <div className="flex items-center gap-2">
+                                            <Send className="w-4 h-4 text-indigo-400 shrink-0" />
+                                            <span className="text-slate-300 font-semibold">Send Test Message Before Launch</span>
+                                        </div>
+                                        <div className="flex flex-col sm:flex-row gap-2">
+                                            <input
+                                                type="text"
+                                                value={testPhone}
+                                                onChange={(e) => setTestPhone(e.target.value)}
+                                                placeholder="+919876543210"
+                                                className="flex-1 bg-[#1C1F26] border border-[#2D333B] focus:border-indigo-500 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none font-mono"
+                                            />
                                             <button
                                                 type="button"
-                                                onClick={() => toast.success('Test broadcast message sent to verified test recipient (+91 98765 43210)')}
-                                                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-bold text-xs shadow-sm transition-all active:scale-95 whitespace-nowrap"
+                                                disabled={isSendingTest}
+                                                onClick={async () => {
+                                                    if (!testPhone.trim()) {
+                                                        toast.error('Enter a test phone number (with country code).');
+                                                        return;
+                                                    }
+                                                    setIsSendingTest(true);
+                                                    try {
+                                                        await sendTestCampaignMessage({
+                                                            templateId: selectedTemplateId || null,
+                                                            phone: testPhone.trim(),
+                                                            name: 'Test Recipient',
+                                                            message: activeTemplate?.body || description || name,
+                                                        });
+                                                        toast.success(`Test message sent to ${testPhone.trim()}`);
+                                                    } catch (err) {
+                                                        toast.error(err?.message || 'Test send failed');
+                                                    } finally {
+                                                        setIsSendingTest(false);
+                                                    }
+                                                }}
+                                                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-bold text-xs shadow-sm transition-all active:scale-95 whitespace-nowrap disabled:opacity-50"
                                             >
-                                                Send Test
+                                                {isSendingTest ? 'Sending...' : 'Send Test'}
                                             </button>
                                         </div>
+                                    </div>
+                                    </>
                                     )}
                                 </div>
 
                                 {/* Preview Card */}
                                 <div className="space-y-2.5">
                                     <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
-                                        <Eye className="w-4 h-4 text-[#25D366]" />
+                                        <Eye className={`w-4 h-4 ${channel === 'Telegram' ? 'text-sky-400' : 'text-[#25D366]'}`} />
                                         Message Preview
                                     </h4>
-                                    <WhatsAppTemplatePreview
-                                        template={activeTemplate}
-                                        customVariables={renderedCustomVariables}
-                                    />
+                                    {channel === 'Telegram' ? (
+                                        <div className="bg-[#111318] border border-[#2D333B] rounded-2xl p-4 space-y-2">
+                                            <div className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                                                Telegram Bot Text Broadcast
+                                            </div>
+                                            <div className="bg-[#1C1F26] border border-[#2D333B] rounded-xl p-3 text-xs text-slate-100 whitespace-pre-wrap break-words">
+                                                {telegramMessage}
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <WhatsAppTemplatePreview
+                                            template={activeTemplate}
+                                            customVariables={renderedCustomVariables}
+                                        />
+                                    )}
                                 </div>
                             </div>
                         </div>

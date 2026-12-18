@@ -17,6 +17,7 @@ import AutomationDeleteModal from '../../components/whatsapp/automations/Automat
 import ExecutionHistoryDetailModal from '../../components/whatsapp/automations/ExecutionHistoryDetailModal';
 import ExecutionHistoryTable from '../../components/whatsapp/automations/ExecutionHistoryTable';
 import BirthdayAutomationSection from '../../components/whatsapp/automations/BirthdayAutomationSection';
+import VisualWorkflowBuilderModal from '../../components/whatsapp/automations/VisualWorkflowBuilderModal';
 
 const AutomationsPage = () => {
     const {
@@ -51,6 +52,7 @@ const AutomationsPage = () => {
     const { role, user, selectedAccount } = useAppStore();
     const apiMode = isApiAuthEnabled();
     const [showFlowBuilder, setShowFlowBuilder] = useState(false);
+    const [editingWorkflow, setEditingWorkflow] = useState(null);
     const isSuperAdmin = normalizeRoleKey(role) === 'SUPER_ADMIN';
     const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, 'All', user);
 
@@ -84,12 +86,6 @@ const AutomationsPage = () => {
     const selectedPresetLabel = presetOptions.find(opt => opt.value === typeFilter)?.label || 'All Triggers';
     const [simulatedFeedback, setSimulatedFeedback] = useState(null);
     const [quietHoursEnabled, setQuietHoursEnabled] = useState(true);
-    const [flowNodes, setFlowNodes] = useState([
-        { id: 'n1', kind: 'Trigger', title: 'New Lead / Webhook Event', detail: 'On Lead Arrival or External Sync' },
-        { id: 'n2', kind: 'Condition', title: 'Branch: Opted In & Quiet Hours?', detail: 'IF Opted-In = True AND Time 09:00–21:00' },
-        { id: 'n3', kind: 'Action', title: 'Send WhatsApp Template', detail: 'Dispatch approved Utility / Welcome template' },
-        { id: 'n4', kind: 'Webhook', title: 'HTTP POST Webhook (WA-6)', detail: 'POST https://hooks.business.example/crm-event' },
-    ]);
 
     const stats = getOverallStats();
 
@@ -198,11 +194,14 @@ const AutomationsPage = () => {
 
                     <button
                         type="button"
-                        onClick={() => setShowFlowBuilder((prev) => !prev)}
-                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#16181D] border border-[#2D333B] hover:border-slate-500 text-xs font-semibold text-slate-300 hover:text-white transition-colors"
+                        onClick={() => {
+                            setEditingWorkflow(null);
+                            setShowFlowBuilder(true);
+                        }}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#16181D] border border-[#2D333B] hover:border-[#8B5CF6] text-xs font-semibold text-slate-300 hover:text-white transition-colors"
                     >
                         <Sliders className="w-3.5 h-3.5" />
-                        <span>{showFlowBuilder ? 'Hide Flow' : 'Flow Preview'}</span>
+                        <span>Visual Workflow Builder</span>
                     </button>
 
                     {/* Simulated Webhook Trigger Dropdown (demo mode only) */}
@@ -262,42 +261,6 @@ const AutomationsPage = () => {
                     </button>
                 </div>
             </div>
-
-            {/* Collapsible Visual Flow Preview */}
-            {showFlowBuilder && (
-                <div className="bg-[#16181D] border border-[#2D333B] rounded-2xl p-3.5 sm:p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-xs font-bold text-slate-200 flex items-center gap-2">
-                            <Sparkles className="w-4 h-4 text-[#8B5CF6]" />
-                            Trigger &rarr; Condition &rarr; WhatsApp Template &rarr; Webhook Pipeline
-                        </p>
-                        <button
-                            type="button"
-                            onClick={() => setFlowNodes((prev) => [
-                                ...prev,
-                                { id: `n-${Date.now()}`, kind: 'Webhook', title: 'Custom HTTP Step', detail: 'POST JSON payload to external endpoint' }
-                            ])}
-                            className="px-3 py-1 rounded-lg bg-[#8B5CF6]/20 border border-[#8B5CF6]/40 text-xs font-bold text-white"
-                        >
-                            + Add Webhook Step
-                        </button>
-                    </div>
-                    <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
-                        {flowNodes.map((node, idx) => (
-                            <div key={node.id} className="flex items-center gap-2 shrink-0">
-                                <div className="w-52 bg-[#111318] border border-[#2D333B] rounded-xl p-2.5 space-y-0.5">
-                                    <span className="text-[10px] font-black uppercase tracking-wider text-[#8B5CF6]">{node.kind}</span>
-                                    <p className="text-xs font-bold text-white truncate">{node.title}</p>
-                                    <p className="text-[11px] text-slate-400 truncate">{node.detail}</p>
-                                </div>
-                                {idx < flowNodes.length - 1 && (
-                                    <ArrowUpRight className="w-4 h-4 text-slate-500 rotate-45 shrink-0" />
-                                )}
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            )}
 
             {/* Simulated Trigger Feedback Toast */}
             {simulatedFeedback && (
@@ -598,6 +561,20 @@ const AutomationsPage = () => {
                                                     >
                                                         <Eye className="w-3.5 h-3.5" />
                                                     </button>
+                                                    {(type === 'visual_workflow' || auto.conditions?.workflowGraph) && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setEditingWorkflow(auto);
+                                                                setShowFlowBuilder(true);
+                                                            }}
+                                                            title="Edit Visual Workflow"
+                                                            aria-label={`Edit flow for ${name}`}
+                                                            className="w-8 h-8 rounded-lg bg-white/85 border border-sky-200/80 text-[#334E68] hover:text-[#8B5CF6] hover:border-[#8B5CF6] transition-colors inline-flex items-center justify-center shrink-0"
+                                                        >
+                                                            <Sliders className="w-3.5 h-3.5" />
+                                                        </button>
+                                                    )}
                                                     <button
                                                         type="button"
                                                         onClick={() => toggleStatus(id)}
@@ -828,6 +805,19 @@ const AutomationsPage = () => {
                                                             >
                                                                 <Eye className="w-3.5 h-3.5" />
                                                             </button>
+                                                            {(type === 'visual_workflow' || auto.conditions?.workflowGraph) && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setEditingWorkflow(auto);
+                                                                        setShowFlowBuilder(true);
+                                                                    }}
+                                                                    title="Edit Visual Workflow"
+                                                                    className="p-1.5 rounded-lg bg-[#1C1F26] border border-[#2D333B] hover:border-[#8B5CF6] text-[#C4B5FD] hover:text-white transition-colors"
+                                                                >
+                                                                    <Sliders className="w-3.5 h-3.5" />
+                                                                </button>
+                                                            )}
 
                                                             {/* Pause / Resume */}
                                                             <button
@@ -918,6 +908,15 @@ const AutomationsPage = () => {
             <AutomationDetailsModal />
             <AutomationDeleteModal />
             <ExecutionHistoryDetailModal />
+            <VisualWorkflowBuilderModal
+                isOpen={showFlowBuilder}
+                onClose={() => {
+                    setShowFlowBuilder(false);
+                    setEditingWorkflow(null);
+                }}
+                editingAutomation={editingWorkflow}
+                scopedCustomerId={scopedTenantId}
+            />
         </div>
     );
 };

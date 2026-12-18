@@ -576,6 +576,22 @@ const useWhatsAppAutomationStore = create((set, get) => ({
         }
     },
 
+    executeWorkflow: async (id, payload) => {
+        if (isApiAuthEnabled()) {
+            const res = await apiRequest(`/automations/${id}/execute`, {
+                method: 'POST',
+                body: payload,
+            });
+            return res?.data;
+        }
+        return {
+            status: 'Success',
+            stepResults: [
+                { nodeId: 'demo-1', type: 'trigger', label: 'Trigger', status: 'completed', detail: 'Demo workflow executed' },
+            ],
+        };
+    },
+
     deleteAutomation: async (id) => {
         if (isApiAuthEnabled()) {
             await apiRequest(`/automations/${id}`, { method: 'DELETE' });

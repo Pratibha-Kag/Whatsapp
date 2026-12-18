@@ -52,6 +52,36 @@ const normalizeApiChannel = (ch) => {
     };
 };
 
+const mergeWhatsAppChannels = (channelList, prevAccountsByCustomer, prevPrimaryAccount) => {
+    const nextAccountsByCustomer = { ...prevAccountsByCustomer };
+    const seenConnectedByCustomer = new Set();
+    const seenAnyByCustomer = new Set();
+    let primaryAccount = prevPrimaryAccount;
+    let foundConnectedPrimary = false;
+
+    channelList.forEach((ch) => {
+        const rawChannel = ch.channelType || ch.channel || 'WhatsApp';
+        if (rawChannel !== 'WhatsApp') return;
+
+        const normalized = normalizeApiChannel(ch);
+        if (ch.customerId) {
+            if (!seenAnyByCustomer.has(ch.customerId) || (!seenConnectedByCustomer.has(ch.customerId) && normalized.connected)) {
+                nextAccountsByCustomer[ch.customerId] = normalized;
+                seenAnyByCustomer.add(ch.customerId);
+            }
+            if (normalized.connected) {
+                seenConnectedByCustomer.add(ch.customerId);
+            }
+        }
+        if (!foundConnectedPrimary || normalized.connected) {
+            primaryAccount = normalized;
+            if (normalized.connected) foundConnectedPrimary = true;
+        }
+    });
+
+    return { nextAccountsByCustomer, primaryAccount };
+};
+
 const normalizeApiConversation = (conv) => ({
     id: conv.id,
     customerId: conv.customerId,
@@ -158,6 +188,10 @@ const initialData = loadPersistedState();
 const useWhatsAppStore = create((set, get) => ({
     account: initialData.account,
     accountsByCustomer: initialData.accountsByCustomer,
+    telegramAccountsByCustomer: {},
+    telegramSubscribersByCustomer: {},
+    loadingTelegramSubscribers: false,
+    telegramSubscribersError: null,
     conversations: initialData.conversations,
     messagesStore: initialData.messagesStore,
     selectedConvId: initialData.selectedConvId,
@@ -192,16 +226,27 @@ const useWhatsAppStore = create((set, get) => ({
             : '';
         const res = await apiRequest(`/channels${query}`);
         const channelList = Array.isArray(res?.data) ? res.data : [];
-        const nextAccountsByCustomer = { ...get().accountsByCustomer };
-        let primaryAccount = get().account;
+        const { nextAccountsByCustomer, primaryAccount } = mergeWhatsAppChannels(
+            channelList,
+            get().accountsByCustomer,
+            get().account
+        );
 
-        channelList.forEach((channel) => {
-            const normalized = normalizeApiChannel(channel);
-            if (channel.customerId) nextAccountsByCustomer[channel.customerId] = normalized;
-            if ((channel.channelType || channel.channel) === 'WhatsApp') primaryAccount = normalized;
+        const nextTelegramByCustomer = { ...get().telegramAccountsByCustomer };
+        channelList.forEach((ch) => {
+            if ((ch.channelType || ch.channel) === 'Telegram' && ch.customerId) {
+                const normalized = normalizeApiChannel(ch);
+                if (!nextTelegramByCustomer[ch.customerId] || normalized.connected) {
+                    nextTelegramByCustomer[ch.customerId] = normalized;
+                }
+            }
         });
 
-        set({ accountsByCustomer: nextAccountsByCustomer, account: primaryAccount });
+        set({
+            accountsByCustomer: nextAccountsByCustomer,
+            account: primaryAccount,
+            telegramAccountsByCustomer: nextTelegramByCustomer,
+        });
         return channelList;
     },
 
@@ -223,17 +268,11 @@ const useWhatsAppStore = create((set, get) => ({
                 ? convRes.data.map(normalizeApiConversation)
                 : [];
             const channelList = Array.isArray(chRes?.data) ? chRes.data : [];
-            const nextAccountsByCustomer = { ...get().accountsByCustomer };
-            let primaryAccount = get().account;
-            channelList.forEach((ch) => {
-                const normalized = normalizeApiChannel(ch);
-                if (ch.customerId) {
-                    nextAccountsByCustomer[ch.customerId] = normalized;
-                }
-                if ((ch.channelType || ch.channel) === 'WhatsApp') {
-                    primaryAccount = normalized;
-                }
-            });
+            const { nextAccountsByCustomer, primaryAccount } = mergeWhatsAppChannels(
+                channelList,
+                get().accountsByCustomer,
+                get().account
+            );
 
             const currentSelected = get().selectedConvId;
             const hasSelected = nextConversations.some((c) => c.id === currentSelected);
@@ -308,6 +347,96 @@ const useWhatsAppStore = create((set, get) => ({
             channelType: 'WhatsApp Cloud API',
             lastSynced: 'Never',
         };
+    },
+
+    getTelegramAccountForCustomer: (customerId) => {
+        const state = get();
+        if (!customerId || customerId === 'All' || customerId === 'platform' || customerId === '__unassigned__') {
+            return Object.values(state.telegramAccountsByCustomer || {})[0] || {
+                ...emptyDisconnectedAccount,
+                channel: 'Telegram',
+                channelType: 'Telegram Bot API',
+            };
+        }
+        return state.telegramAccountsByCustomer?.[customerId] || {
+            ...emptyDisconnectedAccount,
+            customerId,
+            channel: 'Telegram',
+            channelType: 'Telegram Bot API',
+        };
+    },
+
+    connectTelegramBot: async (botToken, customerId = null) => {
+        if (!isApiAuthEnabled()) {
+            return null;
+        }
+        const query = customerId && customerId !== 'All' && customerId !== 'platform'
+            ? `?customerId=${encodeURIComponent(customerId)}`
+            : '';
+        const res = await apiRequest(`/channels/telegram/connect${query}`, {
+            method: 'POST',
+            body: { botToken: String(botToken || '').trim() },
+        });
+        const normalized = normalizeApiChannel(res?.data);
+        const targetCid = normalized.customerId || customerId;
+        set((state) => ({
+            telegramAccountsByCustomer: targetCid
+                ? { ...state.telegramAccountsByCustomer, [targetCid]: normalized }
+                : state.telegramAccountsByCustomer,
+        }));
+        return normalized;
+    },
+
+    disconnectTelegramBot: async (customerId = null) => {
+        if (!isApiAuthEnabled()) {
+            return null;
+        }
+        const existing = get().getTelegramAccountForCustomer(customerId);
+        const query = customerId && customerId !== 'All' && customerId !== 'platform'
+            ? `?customerId=${encodeURIComponent(customerId)}`
+            : '';
+        const res = await apiRequest(`/channels/telegram/disconnect${query}`, {
+            method: 'POST',
+            body: existing?.id ? { channelAccountId: existing.id } : {},
+        });
+        const normalized = normalizeApiChannel(res?.data);
+        const targetCid = normalized.customerId || customerId;
+        set((state) => ({
+            telegramAccountsByCustomer: targetCid
+                ? { ...state.telegramAccountsByCustomer, [targetCid]: normalized }
+                : state.telegramAccountsByCustomer,
+        }));
+        return normalized;
+    },
+
+    fetchTelegramSubscribers: async (customerId = null) => {
+        if (!isApiAuthEnabled()) {
+            return [];
+        }
+        set({ loadingTelegramSubscribers: true, telegramSubscribersError: null });
+        try {
+            const query = customerId && customerId !== 'All' && customerId !== 'platform'
+                ? `?customerId=${encodeURIComponent(customerId)}`
+                : '';
+            const res = await apiRequest(`/channels/telegram/subscribers${query}`);
+            const list = Array.isArray(res?.data) ? res.data : [];
+            const key = customerId && customerId !== 'All' && customerId !== 'platform' ? customerId : '__default__';
+            set((state) => ({
+                telegramSubscribersByCustomer: {
+                    ...state.telegramSubscribersByCustomer,
+                    [key]: list,
+                },
+                loadingTelegramSubscribers: false,
+                telegramSubscribersError: null,
+            }));
+            return list;
+        } catch (err) {
+            set({
+                loadingTelegramSubscribers: false,
+                telegramSubscribersError: err?.message || 'Failed to load Telegram subscribers',
+            });
+            return [];
+        }
     },
 
     // Account Actions (per-tenant aware)

@@ -11,6 +11,34 @@ import WhatsAppTemplatePreview from './WhatsAppTemplatePreview';
  * - Birthday & Festival Automations
  * - Appointment & Payment Reminder Workflows
  */
+const LANGUAGE_CODE_MAP = {
+    'English (US)': ['en_us', 'en'],
+    'English (UK)': ['en_gb'],
+    Spanish: ['es', 'es_es', 'es_mx', 'es_ar'],
+    Hindi: ['hi', 'hi_in'],
+    Arabic: ['ar', 'ar_ar'],
+};
+
+export function formatTemplateLanguageLabel(lang) {
+    if (!lang) return 'Unknown';
+    const normalized = String(lang).trim().toLowerCase();
+    for (const [label, codes] of Object.entries(LANGUAGE_CODE_MAP)) {
+        if (label.toLowerCase() === normalized || codes.includes(normalized)) {
+            return label;
+        }
+    }
+    return lang;
+}
+
+export function matchesTemplateLanguage(templateLang, selectedFilter) {
+    if (!selectedFilter || selectedFilter === 'All') return true;
+    const raw = String(templateLang || '').trim().toLowerCase();
+    const filterNorm = String(selectedFilter).trim().toLowerCase();
+    if (raw === filterNorm) return true;
+    const mappedCodes = LANGUAGE_CODE_MAP[selectedFilter];
+    return Array.isArray(mappedCodes) ? mappedCodes.includes(raw) : false;
+}
+
 const WhatsAppTemplateSelector = ({
     onSelectTemplate,
     selectedTemplateId = null,
@@ -18,7 +46,7 @@ const WhatsAppTemplateSelector = ({
     approvedOnly = true,
     className = ''
 }) => {
-    const { templates, openPreviewModal } = useWhatsAppTemplateStore();
+    const { templates, loadingTemplates, templatesError, openPreviewModal } = useWhatsAppTemplateStore();
 
     const [search, setSearch] = useState('');
     const [category, setCategory] = useState('All');
@@ -36,7 +64,7 @@ const WhatsAppTemplateSelector = ({
         }
 
         if (category !== 'All' && tpl.category !== category) return false;
-        if (language !== 'All' && tpl.language !== language) return false;
+        if (!matchesTemplateLanguage(tpl.language, language)) return false;
 
         if (search.trim()) {
             const query = search.toLowerCase();
@@ -110,9 +138,17 @@ const WhatsAppTemplateSelector = ({
 
             {/* Template Card Selection Grid */}
             <div className="max-h-64 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
-                {eligibleTemplates.length === 0 ? (
+                {loadingTemplates ? (
+                    <div className="text-center py-8 text-slate-400 text-xs">
+                        Loading approved WhatsApp templates...
+                    </div>
+                ) : templatesError ? (
+                    <div className="text-center py-8 text-rose-400 text-xs">
+                        Failed to load templates: {templatesError}
+                    </div>
+                ) : eligibleTemplates.length === 0 ? (
                     <div className="text-center py-8 text-slate-500 text-xs">
-                        No approved templates match the current filter criteria.
+                        No approved templates match the current filter criteria. Sync templates from Templates Library or create an approved template in Meta WhatsApp Manager.
                     </div>
                 ) : (
                     eligibleTemplates.map(tpl => {
