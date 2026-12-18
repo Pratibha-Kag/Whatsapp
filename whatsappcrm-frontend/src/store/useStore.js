@@ -1443,8 +1443,16 @@ const useAppStore = create((set, get) => {
 
         fetchContacts: async () => {
             if (!isApiAuthEnabled()) return get().contacts;
-            const res = await api.get('/contacts?limit=100');
-            const normalized = Array.isArray(res?.data) ? res.data.map(normalizeApiContact) : [];
+            const firstRes = await api.get('/contacts?page=1&limit=100');
+            const allRows = Array.isArray(firstRes?.data) ? [...firstRes.data] : [];
+            const totalPages = Math.min(Number(firstRes?.meta?.totalPages) || 1, 50);
+            for (let page = 2; page <= totalPages; page += 1) {
+                const nextRes = await api.get(`/contacts?page=${page}&limit=100`);
+                if (Array.isArray(nextRes?.data) && nextRes.data.length > 0) {
+                    allRows.push(...nextRes.data);
+                }
+            }
+            const normalized = allRows.map(normalizeApiContact);
             set({ contacts: normalized });
             return normalized;
         },

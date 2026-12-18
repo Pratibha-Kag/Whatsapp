@@ -7,15 +7,57 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\
 
 export const isApiAuthEnabled = () => import.meta.env.VITE_USE_API_AUTH === 'true';
 
-let inMemoryAccessToken = null;
+const ACCESS_TOKEN_STORAGE_KEY = 'wcrm_access_token';
+
+function readStoredAccessToken() {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+let inMemoryAccessToken = readStoredAccessToken();
 let refreshPromise = null;
+let authRedirectScheduled = false;
+
+function handleUnauthenticatedSession() {
+  clearAccessToken();
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem('user');
+      localStorage.removeItem('role');
+      localStorage.removeItem('selectedAccount');
+    }
+    if (typeof window !== 'undefined' && window.location.pathname !== '/login' && !authRedirectScheduled) {
+      authRedirectScheduled = true;
+      window.location.assign('/login');
+    }
+  } catch {
+    // Ignore browser storage/navigation errors
+  }
+}
 
 export const getAccessToken = () => inMemoryAccessToken;
 export const setAccessToken = (token) => {
   inMemoryAccessToken = token || null;
+  if (inMemoryAccessToken) {
+    authRedirectScheduled = false;
+  }
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      if (inMemoryAccessToken) {
+        sessionStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, inMemoryAccessToken);
+      } else {
+        sessionStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
 };
 export const clearAccessToken = () => {
-  inMemoryAccessToken = null;
+  setAccessToken(null);
 };
 
 async function refreshAccessToken() {
@@ -54,6 +96,10 @@ async function request(method, url, body, options = {}) {
     normalizedUrl.startsWith('/auth/refresh') ||
     normalizedUrl.startsWith('/auth/logout');
 
+  if (!isAuthEndpoint && !inMemoryAccessToken && !options.headers?.Authorization) {
+    await refreshAccessToken();
+  }
+
   const headers = {
     ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     ...(options.headers || {}),
@@ -71,11 +117,14 @@ async function request(method, url, body, options = {}) {
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
 
-  if (response.status === 401 && !isAuthEndpoint && !options._retried) {
-    const newToken = await refreshAccessToken();
-    if (newToken) {
-      return request(method, normalizedUrl, body, { ...options, _retried: true });
+  if (response.status === 401 && !isAuthEndpoint) {
+    if (!options._retried) {
+      const newToken = await refreshAccessToken();
+      if (newToken) {
+        return request(method, normalizedUrl, body, { ...options, _retried: true });
+      }
     }
+    handleUnauthenticatedSession();
   }
 
   const payload = await response.json().catch(() => ({

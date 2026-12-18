@@ -5,10 +5,19 @@ const toastTimers = new Map()
 const useToastStore = create((set) => ({
     toasts: [],
     addToast: (message, type = 'info', duration = 3000) => {
+        if (!message) return
+        let duplicate = false
         const id = Math.random().toString(36).substr(2, 9)
-        set((state) => ({
-            toasts: [...state.toasts, { id, message, type }]
-        }))
+        set((state) => {
+            if (state.toasts.some((t) => t.message === message && t.type === type)) {
+                duplicate = true
+                return state
+            }
+            return {
+                toasts: [...state.toasts, { id, message, type }]
+            }
+        })
+        if (duplicate) return
         const timer = setTimeout(() => {
             toastTimers.delete(id)
             set((state) => ({

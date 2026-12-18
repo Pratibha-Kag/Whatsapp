@@ -350,6 +350,7 @@ const ExternalSoftwareIntegrations = () => {
     );
     const [workspaceKeys, setWorkspaceKeys] = useState([]);
     const [ingestEndpointUrl, setIngestEndpointUrl] = useState(`${(import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000/api/v1').replace(/\/+$/, '')}/ingest/events`);
+    const externalContactsEndpointUrl = ingestEndpointUrl.replace(/\/ingest\/events$/, '/external/contacts');
     const [apiLogs, setApiLogs] = useState([]);
     const [sampleEventTab, setSampleEventTab] = useState('appointment.booked');
     const [isTestingInbound, setIsTestingInbound] = useState(false);
@@ -554,6 +555,12 @@ const ExternalSoftwareIntegrations = () => {
                 dueDate: new Date(Date.now() + 72 * 3600 * 1000).toISOString().slice(0, 10),
             },
         },
+        'contacts.push': {
+            contacts: [
+                { name: 'Rahul Sharma', phone: '+919876543210' },
+                { name: 'Amit Verma', phone: '+919812345678' },
+            ],
+        },
         'payment.received': {
             externalEventId: 'evt_pay_3002',
             eventType: 'payment.received',
@@ -573,12 +580,16 @@ const ExternalSoftwareIntegrations = () => {
             return;
         }
         setIsTestingInbound(true);
+        const isContactsPush = sampleEventTab === 'contacts.push';
         try {
-            const payload = {
-                ...samplePayloads[sampleEventTab],
-                externalEventId: `${samplePayloads[sampleEventTab].externalEventId}_${Date.now()}`,
-            };
-            const res = await fetch(ingestEndpointUrl, {
+            const payload = isContactsPush
+                ? samplePayloads['contacts.push']
+                : {
+                    ...samplePayloads[sampleEventTab],
+                    externalEventId: `${samplePayloads[sampleEventTab].externalEventId}_${Date.now()}`,
+                };
+            const targetUrl = isContactsPush ? externalContactsEndpointUrl : ingestEndpointUrl;
+            const res = await fetch(targetUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
                 body: JSON.stringify(payload),
@@ -587,7 +598,7 @@ const ExternalSoftwareIntegrations = () => {
             if (!res.ok || data?.success === false) {
                 throw new Error(data?.error?.message || 'Inbound webhook test failed');
             }
-            toast.success(`Inbound ${sampleEventTab} event ingested & logged!`);
+            toast.success(isContactsPush ? 'Contacts pushed & logged!' : `Inbound ${sampleEventTab} event ingested & logged!`);
             await loadApiKeysAndLogs();
         } catch (err) {
             toast.error(err?.message || 'Inbound test failed');
@@ -802,6 +813,22 @@ const ExternalSoftwareIntegrations = () => {
                             </button>
                         </div>
                         <p className="text-[10px] text-slate-400 leading-relaxed break-words">Header: <code className="text-indigo-300">x-api-key</code> • Duplicate <code className="text-indigo-300">externalEventId</code> auto-ignored</p>
+                        <div className="pt-1 border-t border-[#2D333B]/70 space-y-1">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Contacts Push Endpoint (POST)</span>
+                            <div className="flex items-center justify-between gap-2 bg-[#1C1F26] p-2 rounded-lg border border-[#2D333B] min-w-0">
+                                <code className="text-[11px] text-emerald-300 font-mono break-all min-w-0 flex-1">{externalContactsEndpointUrl}</code>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        navigator.clipboard.writeText(externalContactsEndpointUrl);
+                                        toast.success('Contacts Push URL copied');
+                                    }}
+                                    className="text-[10px] text-[#0085F5] font-bold shrink-0"
+                                >
+                                    Copy
+                                </button>
+                            </div>
+                        </div>
                     </div>
 
                     {!apiMode && (
@@ -897,7 +924,7 @@ const ExternalSoftwareIntegrations = () => {
                         </pre>
                         <div className="space-y-2">
                             <pre className="p-3 rounded-xl bg-[#16181D] border border-[#2D333B] text-[11px] text-sky-300 font-mono overflow-x-auto">
-{`curl -X POST "${ingestEndpointUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "x-api-key: ${apiKey || '<YOUR_WCRM_LIVE_API_KEY>'}" \\\n  -d '${JSON.stringify(samplePayloads[sampleEventTab])}'`}
+{`curl -X POST "${sampleEventTab === 'contacts.push' ? externalContactsEndpointUrl : ingestEndpointUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "X-API-Key: ${apiKey || '<YOUR_WCRM_LIVE_API_KEY>'}" \\\n  -d '${JSON.stringify(samplePayloads[sampleEventTab])}'`}
                             </pre>
                             {isApiAuthEnabled() && workspaceKeys.length > 0 && (
                                 <div className="p-2.5 rounded-xl bg-[#16181D] border border-[#2D333B] space-y-1.5">
