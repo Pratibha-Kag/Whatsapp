@@ -618,18 +618,41 @@ const SimpleInbox = () => {
 
                                                     {/* Conversation Details */}
                                                     <div className="flex-1 min-w-0">
-                                                        <div className="flex justify-between items-center gap-2 mb-0.5">
-                                                            <h3 className="text-[13px] sm:text-sm font-bold truncate text-[#182B36]">
-                                                                {conv.lead_name || 'Contact'}
-                                                            </h3>
-                                                            <span className="text-[11px] text-[#486581] lg:text-slate-400 font-semibold lg:font-medium shrink-0">
-                                                                {conv.last_message_time ? new Date(conv.last_message_time).toLocaleDateString([], { month: 'short', day: 'numeric' }) : ''}
-                                                            </span>
-                                                        </div>
+                                                        {(() => {
+                                                            const handoverState = !conv.aiPaused
+                                                                ? null
+                                                                : conv.lastAgentReplyAt && (!conv.lastInboundAt || new Date(conv.lastAgentReplyAt).getTime() >= new Date(conv.lastInboundAt).getTime())
+                                                                    ? 'human_handling'
+                                                                    : 'waiting';
+                                                            return (
+                                                                <>
+                                                                    <div className="flex justify-between items-center gap-2 mb-0.5">
+                                                                        <h3 className="text-[13px] sm:text-sm font-bold truncate text-[#182B36]">
+                                                                            {conv.lead_name || 'Contact'}
+                                                                        </h3>
+                                                                        <span className="text-[11px] text-[#486581] lg:text-slate-400 font-semibold lg:font-medium shrink-0">
+                                                                            {conv.last_message_time ? new Date(conv.last_message_time).toLocaleDateString([], { month: 'short', day: 'numeric' }) : ''}
+                                                                        </span>
+                                                                    </div>
 
-                                                        <p className="text-[11px] text-[#486581] lg:text-slate-400 font-mono truncate mb-1">
-                                                            {conv.lead_phone}
-                                                        </p>
+                                                                    <div className="flex items-center justify-between gap-2 mb-1">
+                                                                        <p className="text-[11px] text-[#486581] lg:text-slate-400 font-mono truncate">
+                                                                            {conv.lead_phone}
+                                                                        </p>
+                                                                        {handoverState === 'waiting' && (
+                                                                            <span className="shrink-0 bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold px-1.5 py-0.5 rounded-md">
+                                                                                Waiting for Agent
+                                                                            </span>
+                                                                        )}
+                                                                        {handoverState === 'human_handling' && (
+                                                                            <span className="shrink-0 bg-indigo-100 text-indigo-800 border border-indigo-300 text-[10px] font-bold px-1.5 py-0.5 rounded-md">
+                                                                                Human Handling
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                </>
+                                                            );
+                                                        })()}
 
                                                         {/* Last Message with Delivery Tick */}
                                                         <div className="flex items-center justify-between gap-2 min-w-0">
@@ -782,22 +805,39 @@ const SimpleInbox = () => {
                                                 </button>
 
                                                 {/* AI Handover / Release to AI Toggle (AI-4) */}
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        const nextPaused = !selectedConv.aiPaused;
-                                                        toggleAiHandover(selectedConv.id, nextPaused);
-                                                        toast.info(nextPaused ? 'Human takeover active — AI auto-reply paused.' : 'Released back to AI Sales Agent.');
-                                                    }}
-                                                    className={`w-8 h-8 sm:w-auto sm:h-auto justify-center sm:px-2.5 sm:py-1.5 lg:px-2 lg:py-1 2xl:px-2.5 2xl:py-1.5 whitespace-nowrap rounded-lg sm:rounded-xl text-xs lg:!text-[11px] 2xl:!text-xs font-bold transition-all flex items-center gap-1 border ${selectedConv.aiPaused
-                                                        ? 'bg-indigo-500/20 border-indigo-400 text-indigo-800'
-                                                        : 'bg-[#111318] border-[#2D333B] text-slate-300 hover:text-white'
-                                                        }`}
-                                                    title="Pause AI for human agent takeover or release back to AI"
-                                                >
-                                                    <Bot size={13} />
-                                                    <span className="hidden md:inline">{selectedConv.aiPaused ? 'Human Takeover' : 'AI Active'}</span>
-                                                </button>
+                                                {(() => {
+                                                    const detailHandoverState = !selectedConv.aiPaused
+                                                        ? null
+                                                        : selectedConv.lastAgentReplyAt && (!selectedConv.lastInboundAt || new Date(selectedConv.lastAgentReplyAt).getTime() >= new Date(selectedConv.lastInboundAt).getTime())
+                                                            ? 'human_handling'
+                                                            : 'waiting';
+                                                    return (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                const nextPaused = !selectedConv.aiPaused;
+                                                                toggleAiHandover(selectedConv.id, nextPaused);
+                                                                toast.info(nextPaused ? 'Human takeover active — AI auto-reply paused.' : 'Released back to AI Sales Agent.');
+                                                            }}
+                                                            className={`w-8 h-8 sm:w-auto sm:h-auto justify-center sm:px-2.5 sm:py-1.5 lg:px-2 lg:py-1 2xl:px-2.5 2xl:py-1.5 whitespace-nowrap rounded-lg sm:rounded-xl text-xs lg:!text-[11px] 2xl:!text-xs font-bold transition-all flex items-center gap-1 border ${detailHandoverState === 'waiting'
+                                                                ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                                                                : detailHandoverState === 'human_handling'
+                                                                    ? 'bg-indigo-500/20 border-indigo-400 text-indigo-300'
+                                                                    : 'bg-[#111318] border-[#2D333B] text-slate-300 hover:text-white'
+                                                                }`}
+                                                            title="Pause AI for human agent takeover or release back to AI"
+                                                        >
+                                                            <Bot size={13} />
+                                                            <span className="hidden md:inline">
+                                                                {detailHandoverState === 'waiting'
+                                                                    ? 'Waiting for Agent'
+                                                                    : detailHandoverState === 'human_handling'
+                                                                        ? 'Human Handling'
+                                                                        : 'AI Active'}
+                                                            </span>
+                                                        </button>
+                                                    );
+                                                })()}
 
                                                 {/* Simulate STOP Opt-Out Toggle (demo mode only; read-only badge when opted out in API mode) */}
                                                 {(!isApiAuthEnabled() || selectedConv.optedOut) && (

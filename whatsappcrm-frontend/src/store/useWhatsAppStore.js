@@ -98,6 +98,7 @@ const normalizeApiConversation = (conv) => ({
     optedOut: Boolean(conv.optedOut),
     aiPaused: Boolean(conv.aiPaused),
     lastInboundAt: conv.lastInboundAt || null,
+    lastAgentReplyAt: conv.lastAgentReplyAt || null,
     last_message: conv.lastMessagePreview || '',
     last_message_time: conv.lastMessageAt || conv.updatedAt || conv.createdAt,
     last_message_status: conv.lastMessageStatus || null,
@@ -866,6 +867,12 @@ const useWhatsAppStore = create((set, get) => ({
                                   last_message: created.message,
                                   last_message_time: created.created_at,
                                   last_message_status: created.status,
+                                  ...(!options.isInternalNote
+                                      ? {
+                                            aiPaused: true,
+                                            lastAgentReplyAt: created.created_at || new Date().toISOString(),
+                                        }
+                                      : {}),
                               }
                             : c
                     ),
@@ -902,6 +909,9 @@ const useWhatsAppStore = create((set, get) => ({
                           last_message: text.trim(),
                           last_message_time: timestamp,
                           last_message_status: initialStatus,
+                          ...(!options.isInternalNote
+                              ? { aiPaused: true, lastAgentReplyAt: timestamp }
+                              : {}),
                       }
                     : c
             );
