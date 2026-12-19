@@ -77,12 +77,30 @@ const INITIAL_CAMPAIGNS = [
 ];
 
 const MetaAds = () => {
-    const { role, user, selectedAccount, metaAdsByCustomer, leadSources, fetchMetaAds, updateMetaAdsWorkspace } = useAppStore();
+    const {
+        role,
+        user,
+        selectedAccount,
+        metaAdsByCustomer,
+        leadSources,
+        fetchMetaAds,
+        updateMetaAdsWorkspace,
+        connectMetaAdsOAuth,
+        getGoogleAdsOAuthUrl,
+        syncMetaAdsCampaigns,
+        updateAdCampaign,
+    } = useAppStore();
     const apiMode = isApiAuthEnabled();
     const googleAdsSource = (leadSources || []).find((s) => s.id === 'google_ads');
     const metaAdsSource = (leadSources || []).find((s) => s.id === 'meta_ads');
     const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, 'cust-001', user);
     const [loadingMetaAds, setLoadingMetaAds] = useState(false);
+    const [syncingCampaigns, setSyncingCampaigns] = useState(false);
+    const [updatingCampaignId, setUpdatingCampaignId] = useState(null);
+    const [showMetaConnectModal, setShowMetaConnectModal] = useState(false);
+    const [metaAccessTokenInput, setMetaAccessTokenInput] = useState('');
+    const [metaAdAccountIdInput, setMetaAdAccountIdInput] = useState('');
+    const [connectingMeta, setConnectingMeta] = useState(false);
     const [metaAdsError, setMetaAdsError] = useState(null);
 
     useEffect(() => {
@@ -107,18 +125,27 @@ const MetaAds = () => {
         campaigns: isApiAuthEnabled() ? [] : INITIAL_CAMPAIGNS,
     };
 
-    const normalizeCampaign = (c) => ({
-        ...c,
-        platformIcon: c.platformIcon || (String(c.platform || '').toLowerCase().includes('google') ? FaGoogle : FaFacebook),
-        dailyBudget: Number(c.dailyBudget ?? 45),
-        spendCap: Number(c.spendCap ?? c.budgetCap ?? 1000),
-        spent: Number(c.spent ?? c.spend ?? 0),
-        leads: Number(c.leads ?? 0),
-        cpl: Number(c.cpl ?? 0),
-        replies: Number(c.replies ?? 0),
-        bookings: Number(c.bookings ?? 0),
-        template: c.template || 'early_bird_service_offer',
-    });
+    const normalizeCampaign = (c) => {
+        const isGoogle = String(c.platform || '').toLowerCase().includes('google');
+        const campaignAttr = workspaceAds?.attribution?.byCampaign?.[c.id];
+        const statusRaw = String(c.status || 'PAUSED').toUpperCase();
+        const isActive = statusRaw === 'ACTIVE' || statusRaw === 'ENABLED';
+        return {
+            ...c,
+            platformKey: isGoogle ? 'google' : 'meta',
+            platform: isGoogle ? 'Google Ads' : 'Meta Ads',
+            platformIcon: c.platformIcon || (isGoogle ? FaGoogle : FaFacebook),
+            status: isActive ? 'Active' : 'Paused',
+            dailyBudget: Number(c.dailyBudget ?? 0),
+            spendCap: Number(c.spendCap ?? c.budgetCap ?? workspaceAds?.dailySpendCap ?? 0),
+            spent: Number(c.spent ?? c.spend ?? 0),
+            leads: Number(campaignAttr?.leadsCount ?? c.leadsCount ?? c.leads ?? 0),
+            cpl: Number(c.cpl ?? 0),
+            replies: Number(campaignAttr?.repliedCount ?? c.replies ?? 0),
+            bookings: Number(campaignAttr?.bookedCount ?? c.bookings ?? 0),
+            template: c.template || c.objective || 'LEAD_GENERATION',
+        };
+    };
 
     const [campaigns, setCampaigns] = useState(
         (isApiAuthEnabled()
@@ -137,30 +164,92 @@ const MetaAds = () => {
     const [isConfirmingBudget, setIsConfirmingBudget] = useState(false);
 
     // Attribution & Conversion Feedback State (AD-4)
-    const [conversionFeedbackEnabled, setConversionFeedbackEnabled] = useState(true);
+    const [conversionFeedbackEnabled, setConversionFeedbackEnabled] = useState(
+        Boolean(workspaceAds?.conversionFeedback ?? true)
+    );
 
-    const handleToggleAdsOAuth = () => {
-        const nextConnected = !workspaceAds.connected;
-        updateMetaAdsWorkspace(scopedTenantId, {
-            connected: nextConnected,
-            adAccountId: nextConnected ? (workspaceAds.adAccountId || `act_${Date.now().toString().slice(-8)}`) : workspaceAds.adAccountId,
-        });
-        toast[nextConnected ? 'success' : 'info'](
-            nextConnected ? 'Meta & Google Ads OAuth connected (Sandbox).' : 'Ad Account disconnected.'
-        );
+    useEffect(() => {
+        if (workspaceAds?.conversionFeedback !== undefined) {
+            setConversionFeedbackEnabled(Boolean(workspaceAds.conversionFeedback));
+        }
+    }, [workspaceAds?.conversionFeedback]);
+
+    const handleConnectMetaSubmit = async (e) => {
+        e.preventDefault();
+        if (!metaAccessTokenInput.trim()) {
+            toast.error('Please enter a Meta Ads OAuth access token.');
+            return;
+        }
+        setConnectingMeta(true);
+        try {
+            await connectMetaAdsOAuth(scopedTenantId, {
+                accessToken: metaAccessTokenInput.trim(),
+                ...(metaAdAccountIdInput.trim() ? { adAccountId: metaAdAccountIdInput.trim() } : {}),
+            });
+            toast.success('Meta Ads account connected.');
+            setShowMetaConnectModal(false);
+            setMetaAccessTokenInput('');
+            setMetaAdAccountIdInput('');
+        } catch (err) {
+            toast.error(err?.message || 'Failed to connect Meta Ads account');
+        } finally {
+            setConnectingMeta(false);
+        }
     };
 
-    const toggleCampaignStatus = (id) => {
+    const handleConnectGoogleAds = async () => {
+        try {
+            const url = await getGoogleAdsOAuthUrl(scopedTenantId);
+            if (!url) {
+                toast.error('Google Ads OAuth URL could not be generated.');
+                return;
+            }
+            window.location.href = url;
+        } catch (err) {
+            toast.error(err?.message || 'Failed to start Google Ads OAuth');
+        }
+    };
+
+    const handleSyncCampaigns = async () => {
+        if (!apiMode) return;
+        setSyncingCampaigns(true);
+        try {
+            const data = await syncMetaAdsCampaigns(scopedTenantId);
+            if (data?.syncErrors?.length) {
+                toast.warning(data.syncErrors.map((e) => `${e.platform}: ${e.message}`).join('; '));
+            } else {
+                toast.success('Ad campaigns and insights synced.');
+            }
+        } catch (err) {
+            toast.error(err?.message || 'Failed to sync ad campaigns');
+        } finally {
+            setSyncingCampaigns(false);
+        }
+    };
+
+    const toggleCampaignStatus = async (id) => {
+        const target = campaigns.find((c) => c.id === id);
+        if (!target) return;
+        const nextStatus = target.status === 'Active' ? 'Paused' : 'Active';
+        if (apiMode) {
+            setUpdatingCampaignId(id);
+            try {
+                await updateAdCampaign(scopedTenantId, id, {
+                    platform: target.platformKey,
+                    status: nextStatus === 'Active' ? 'ACTIVE' : 'PAUSED',
+                });
+                toast.success(`Campaign ${target.name} ${nextStatus.toLowerCase()}.`);
+            } catch (err) {
+                toast.error(err?.message || 'Failed to update campaign status');
+            } finally {
+                setUpdatingCampaignId(null);
+            }
+            return;
+        }
         setCampaigns((prev) =>
-            prev.map((c) => {
-                if (c.id === id) {
-                    const nextStatus = c.status === 'Active' ? 'Paused' : 'Active';
-                    toast.info(`Campaign ${c.name} ${nextStatus.toLowerCase()}.`);
-                    return { ...c, status: nextStatus };
-                }
-                return c;
-            })
+            prev.map((c) => (c.id === id ? { ...c, status: nextStatus } : c))
         );
+        toast.info(`Campaign ${target.name} ${nextStatus.toLowerCase()}.`);
     };
 
     const handleOpenBudgetModal = (c) => {
@@ -170,13 +259,27 @@ const MetaAds = () => {
         setIsConfirmingBudget(false);
     };
 
-    const handleSaveBudget = (e) => {
+    const handleSaveBudget = async (e) => {
         e.preventDefault();
         if (!selectedCampaignForBudget) return;
         const budgetVal = parseFloat(newBudget);
         const capVal = parseFloat(newSpendCap);
         if (isNaN(budgetVal) || budgetVal <= 0 || isNaN(capVal) || capVal < budgetVal) {
             toast.error('Enter valid daily budget and monthly spend cap (cap >= daily budget).');
+            return;
+        }
+
+        if (apiMode) {
+            try {
+                await updateAdCampaign(scopedTenantId, selectedCampaignForBudget.id, {
+                    platform: selectedCampaignForBudget.platformKey,
+                    dailyBudget: budgetVal,
+                });
+                toast.success(`Updated daily budget ($${budgetVal}/day) for ${selectedCampaignForBudget.name}`);
+                setSelectedCampaignForBudget(null);
+            } catch (err) {
+                toast.error(err?.message || 'Failed to update campaign budget');
+            }
             return;
         }
 
@@ -191,7 +294,7 @@ const MetaAds = () => {
         setSelectedCampaignForBudget(null);
     };
 
-    const totals = campaigns.reduce(
+    const campaignTotals = campaigns.reduce(
         (acc, c) => ({
             spent: acc.spent + c.spent,
             leads: acc.leads + c.leads,
@@ -200,6 +303,14 @@ const MetaAds = () => {
         }),
         { spent: 0, leads: 0, replies: 0, bookings: 0 }
     );
+    const totals = apiMode && workspaceAds?.attribution
+        ? {
+            spent: campaignTotals.spent,
+            leads: Math.max(campaignTotals.leads, Number(workspaceAds.attribution.totalLeads ?? 0)),
+            replies: Math.max(campaignTotals.replies, Number(workspaceAds.attribution.repliedLeads ?? 0)),
+            bookings: Math.max(campaignTotals.bookings, Number(workspaceAds.attribution.bookedAppointments ?? 0)),
+        }
+        : campaignTotals;
     const averageCpl = totals.leads > 0 ? (totals.spent / totals.leads).toFixed(2) : '0.00';
 
     return (
@@ -247,13 +358,13 @@ const MetaAds = () => {
                                 <span className="font-bold text-sm text-white">Meta Ads Manager</span>
                                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded border shrink-0 ${
                                     apiMode
-                                        ? (workspaceAds.connected || metaAdsSource?.connected
+                                        ? (workspaceAds?.connections?.meta?.connected || metaAdsSource?.connected
                                             ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
                                             : 'text-amber-400 bg-amber-500/10 border-amber-500/20')
                                         : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
                                 }`}>
                                     {apiMode
-                                        ? (workspaceAds.connected || metaAdsSource?.connected ? 'Connected' : 'Not Configured')
+                                        ? (workspaceAds?.connections?.meta?.connected || metaAdsSource?.connected ? 'Connected' : 'Not Connected')
                                         : 'OAuth Connected (Simulated)'}
                                 </span>
                             </div>
@@ -261,14 +372,25 @@ const MetaAds = () => {
                                 {apiMode
                                     ? (workspaceAds.adAccountId
                                         ? `Account: ${workspaceAds.pageName || 'Meta Ads'} (${workspaceAds.adAccountId})`
-                                        : 'Connect Facebook Page & Instagram via Meta OAuth in Lead Sources')
+                                        : 'Connect your Meta Ad Account to sync campaigns and insights')
                                     : 'Account: Apex Digital HQ (act_491823901) • Meta Instant Forms'}
                             </p>
                         </div>
                     </div>
-                    <span className="text-xs text-slate-500 hidden sm:inline shrink-0">
-                        {apiMode ? (metaAdsSource?.lastSync || 'Not synced') : 'Synced 2m ago'}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs text-slate-500 hidden sm:inline">
+                            {apiMode ? (workspaceAds?.connections?.meta?.lastSyncAt ? `Synced ${new Date(workspaceAds.connections.meta.lastSyncAt).toLocaleDateString()}` : (metaAdsSource?.lastSync || 'Not synced')) : 'Synced 2m ago'}
+                        </span>
+                        {apiMode && (
+                            <button
+                                type="button"
+                                onClick={() => setShowMetaConnectModal(true)}
+                                className="px-3 py-1.5 rounded-xl bg-blue-500/15 border border-blue-500/30 hover:bg-blue-500/25 text-xs font-bold text-blue-300 transition"
+                            >
+                                {workspaceAds?.connections?.meta?.connected ? 'Reconnect' : 'Connect Meta'}
+                            </button>
+                        )}
+                    </div>
                 </div>
 
                 {/* Google Ads Account */}
@@ -282,26 +404,39 @@ const MetaAds = () => {
                                 <span className="font-bold text-sm text-white">Google Ads Manager</span>
                                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded border shrink-0 ${
                                     apiMode
-                                        ? (googleAdsSource?.connected
+                                        ? (workspaceAds?.connections?.google?.connected || googleAdsSource?.connected
                                             ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
                                             : 'text-amber-400 bg-amber-500/10 border-amber-500/20')
                                         : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
                                 }`}>
                                     {apiMode
-                                        ? (googleAdsSource?.connected ? 'Connected' : 'Not Configured')
+                                        ? (workspaceAds?.connections?.google?.connected || googleAdsSource?.connected ? 'Connected' : 'Not Connected')
                                         : 'OAuth Connected (Simulated)'}
                                 </span>
                             </div>
                             <p className="text-xs text-slate-400 mt-0.5 leading-relaxed break-words">
                                 {apiMode
-                                    ? 'Copy CRM Webhook URL & Google Key from Lead Sources into Google Ads'
+                                    ? (workspaceAds?.connections?.google?.customerAccountId
+                                        ? `Customer ID: ${workspaceAds.connections.google.customerAccountId}`
+                                        : 'Connect Google Ads OAuth to sync campaigns and spend metrics')
                                     : 'Customer CID: 481-902-1823 • Real-time Lead Forms'}
                             </p>
                         </div>
                     </div>
-                    <span className="text-xs text-slate-500 hidden sm:inline shrink-0">
-                        {apiMode ? (googleAdsSource?.lastSync || 'Not synced') : 'Synced 2m ago'}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs text-slate-500 hidden sm:inline">
+                            {apiMode ? (workspaceAds?.connections?.google?.lastSyncAt ? `Synced ${new Date(workspaceAds.connections.google.lastSyncAt).toLocaleDateString()}` : (googleAdsSource?.lastSync || 'Not synced')) : 'Synced 2m ago'}
+                        </span>
+                        {apiMode && (
+                            <button
+                                type="button"
+                                onClick={handleConnectGoogleAds}
+                                className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 hover:bg-amber-500/25 text-xs font-bold text-amber-300 transition"
+                            >
+                                {workspaceAds?.connections?.google?.connected ? 'Reconnect' : 'Connect Google'}
+                            </button>
+                        )}
+                    </div>
                 </div>
             </div>
 
@@ -349,9 +484,19 @@ const MetaAds = () => {
                     <input
                         type="checkbox"
                         checked={conversionFeedbackEnabled}
-                        onChange={(e) => {
-                            setConversionFeedbackEnabled(e.target.checked);
-                            toast.info(`Ad conversion feedback ${e.target.checked ? 'enabled' : 'disabled'}.`);
+                        onChange={async (e) => {
+                            const checked = e.target.checked;
+                            setConversionFeedbackEnabled(checked);
+                            if (apiMode) {
+                                try {
+                                    await updateMetaAdsWorkspace(scopedTenantId, { conversionFeedback: checked });
+                                } catch (err) {
+                                    toast.error(err?.message || 'Failed to update feedback setting');
+                                    setConversionFeedbackEnabled(!checked);
+                                    return;
+                                }
+                            }
+                            toast.info(`Ad conversion feedback ${checked ? 'enabled' : 'disabled'}.`);
                         }}
                         className="accent-[#0085F5] h-5 w-5 shrink-0"
                     />
@@ -361,12 +506,33 @@ const MetaAds = () => {
 
             {/* Campaign Table with Spend Caps and Controls */}
             <div className="bg-[#1C1F26] border border-[#2D333B] rounded-2xl overflow-hidden shadow-sm">
-                <div className="px-4 py-3.5 border-b border-[#2D333B]/70 flex items-center justify-between">
+                <div className="px-4 py-3.5 border-b border-[#2D333B]/70 flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0">
                         <h2 className="text-sm font-bold text-white">Active Campaigns &amp; Budget Controls</h2>
                         <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">Pause, resume, or adjust daily budgets with spend cap confirmation.</p>
                     </div>
+                    {apiMode && (
+                        <button
+                            type="button"
+                            onClick={handleSyncCampaigns}
+                            disabled={syncingCampaigns || loadingMetaAds}
+                            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0085F5] hover:bg-[#0073D6] disabled:opacity-60 text-xs font-bold text-white transition"
+                        >
+                            <RefreshCw size={14} className={syncingCampaigns ? 'animate-spin' : ''} />
+                            <span>{syncingCampaigns ? 'Syncing...' : 'Sync Campaigns'}</span>
+                        </button>
+                    )}
                 </div>
+
+                {apiMode && campaigns.length === 0 && (
+                    <div className="p-8 text-center text-xs text-slate-400">
+                        {loadingMetaAds
+                            ? 'Loading ad campaigns and attribution metrics...'
+                            : metaAdsError
+                                ? `Unable to load campaigns: ${metaAdsError}`
+                                : 'No campaigns synced yet. Connect Meta Ads or Google Ads above and click Sync Campaigns.'}
+                    </div>
+                )}
 
                 {/* Mobile Campaign Cards (< md) */}
                 <div className="md:hidden p-3 space-y-3">
@@ -604,6 +770,66 @@ const MetaAds = () => {
                                 >
                                     <Save size={14} />
                                     <span>Confirm &amp; Save</span>
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {showMetaConnectModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+                    <div className="w-full max-w-md bg-[#1C1F26] border border-[#2D333B] rounded-2xl p-5 space-y-4 shadow-2xl">
+                        <div className="flex items-center justify-between">
+                            <h3 className="text-sm font-bold text-white">Connect Meta Ads Account</h3>
+                            <button
+                                type="button"
+                                onClick={() => setShowMetaConnectModal(false)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#111318]"
+                            >
+                                <X size={16} />
+                            </button>
+                        </div>
+                        <form onSubmit={handleConnectMetaSubmit} className="space-y-3">
+                            <div className="space-y-1">
+                                <label className="text-[11px] font-bold text-slate-300 block">
+                                    Meta OAuth Access Token
+                                </label>
+                                <input
+                                    type="password"
+                                    value={metaAccessTokenInput}
+                                    onChange={(e) => setMetaAccessTokenInput(e.target.value)}
+                                    placeholder="Paste Meta Marketing API user token"
+                                    className="w-full min-h-[42px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-[#0085F5]"
+                                    required
+                                />
+                            </div>
+                            <div className="space-y-1">
+                                <label className="text-[11px] font-bold text-slate-300 block">
+                                    Ad Account ID (optional)
+                                </label>
+                                <input
+                                    type="text"
+                                    value={metaAdAccountIdInput}
+                                    onChange={(e) => setMetaAdAccountIdInput(e.target.value)}
+                                    placeholder="act_123456789"
+                                    className="w-full min-h-[42px] bg-[#111318] border border-[#2D333B] rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#0085F5]"
+                                />
+                            </div>
+                            <div className="flex gap-2.5 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowMetaConnectModal(false)}
+                                    className="flex-1 min-h-[42px] rounded-xl bg-[#111318] border border-[#2D333B] text-xs font-bold text-slate-300"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={connectingMeta}
+                                    className="flex-1 min-h-[42px] rounded-xl bg-[#0085F5] hover:bg-[#0070D0] disabled:opacity-60 text-xs font-bold text-white"
+                                >
+                                    {connectingMeta ? 'Connecting...' : 'Connect Account'}
                                 </button>
                             </div>
                         </form>

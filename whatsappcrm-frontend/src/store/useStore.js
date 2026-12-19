@@ -2707,6 +2707,73 @@ const useAppStore = create((set, get) => {
                 return { metaAdsByCustomer: nextMap };
             });
         },
+        connectMetaAdsOAuth: async (customerId, payload) => {
+            if (!isApiAuthEnabled()) return null;
+            const query = customerId && customerId !== 'All' && customerId !== 'platform'
+                ? `?customerId=${encodeURIComponent(customerId)}`
+                : '';
+            const res = await apiRequest(`/meta-ads/connect-meta${query}`, {
+                method: 'POST',
+                body: payload,
+            });
+            const data = res?.data;
+            if (data) {
+                set((state) => ({
+                    metaAdsByCustomer: {
+                        ...state.metaAdsByCustomer,
+                        [customerId]: data,
+                    },
+                }));
+            }
+            return data;
+        },
+        getGoogleAdsOAuthUrl: async (customerId) => {
+            if (!isApiAuthEnabled()) return null;
+            const query = customerId && customerId !== 'All' && customerId !== 'platform'
+                ? `?customerId=${encodeURIComponent(customerId)}`
+                : '';
+            const res = await apiRequest(`/meta-ads/google/oauth/url${query}`);
+            return res?.data?.url || null;
+        },
+        syncMetaAdsCampaigns: async (customerId) => {
+            if (!isApiAuthEnabled()) return null;
+            const query = customerId && customerId !== 'All' && customerId !== 'platform'
+                ? `?customerId=${encodeURIComponent(customerId)}`
+                : '';
+            const res = await apiRequest(`/meta-ads/sync${query}`, {
+                method: 'POST',
+            });
+            const data = res?.data;
+            if (data) {
+                set((state) => ({
+                    metaAdsByCustomer: {
+                        ...state.metaAdsByCustomer,
+                        [customerId]: data,
+                    },
+                }));
+            }
+            return data;
+        },
+        updateAdCampaign: async (customerId, campaignId, payload) => {
+            if (!isApiAuthEnabled()) return null;
+            const query = customerId && customerId !== 'All' && customerId !== 'platform'
+                ? `?customerId=${encodeURIComponent(customerId)}`
+                : '';
+            const res = await apiRequest(`/meta-ads/campaigns/${encodeURIComponent(campaignId)}${query}`, {
+                method: 'PATCH',
+                body: payload,
+            });
+            const data = res?.data;
+            if (data) {
+                set((state) => ({
+                    metaAdsByCustomer: {
+                        ...state.metaAdsByCustomer,
+                        [customerId]: data,
+                    },
+                }));
+            }
+            return data;
+        },
 
         syncGoogleSheetsNow: async (customerId = null) => {
             if (!isApiAuthEnabled()) return { syncedRows: 0, importedLeads: 0 };
