@@ -19,6 +19,7 @@ function readStoredAccessToken() {
 
 let inMemoryAccessToken = readStoredAccessToken();
 let refreshPromise = null;
+let lastRefreshFailureReason = null; // 'unauthorized' | 'transient' | null
 let authRedirectScheduled = false;
 
 function handleUnauthenticatedSession() {
@@ -62,6 +63,7 @@ export const clearAccessToken = () => {
 
 async function refreshAccessToken() {
   if (!refreshPromise) {
+    lastRefreshFailureReason = null;
     refreshPromise = fetch(`${API_BASE_URL}/auth/refresh`, {
       method: 'POST',
       credentials: 'include',
@@ -70,16 +72,22 @@ async function refreshAccessToken() {
     })
       .then(async (res) => {
         if (!res.ok) {
-          clearAccessToken();
+          if (res.status === 401 || res.status === 403) {
+            lastRefreshFailureReason = 'unauthorized';
+            clearAccessToken();
+          } else {
+            lastRefreshFailureReason = 'transient';
+          }
           return null;
         }
         const payload = await res.json();
         const nextToken = payload?.data?.accessToken || null;
+        lastRefreshFailureReason = nextToken ? null : 'unauthorized';
         setAccessToken(nextToken);
         return nextToken;
       })
       .catch(() => {
-        clearAccessToken();
+        lastRefreshFailureReason = 'transient';
         return null;
       })
       .finally(() => {
@@ -97,7 +105,11 @@ async function request(method, url, body, options = {}) {
     normalizedUrl.startsWith('/auth/logout');
 
   if (!isAuthEndpoint && !inMemoryAccessToken && !options.headers?.Authorization) {
-    await refreshAccessToken();
+    const preRefreshed = await refreshAccessToken();
+    if (!preRefreshed && lastRefreshFailureReason === 'unauthorized') {
+      handleUnauthenticatedSession();
+      throw Object.assign(new Error('Session expired. Please log in again.'), { status: 401 });
+    }
   }
 
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
@@ -107,6 +119,7 @@ async function request(method, url, body, options = {}) {
     ...(options.headers || {}),
   };
 
+  const sentToken = headers.Authorization ? null : inMemoryAccessToken;
   if (inMemoryAccessToken && !headers.Authorization) {
     headers.Authorization = `Bearer ${inMemoryAccessToken}`;
   }
@@ -121,12 +134,17 @@ async function request(method, url, body, options = {}) {
 
   if (response.status === 401 && !isAuthEndpoint) {
     if (!options._retried) {
+      if (inMemoryAccessToken && sentToken !== inMemoryAccessToken) {
+        return request(method, normalizedUrl, body, { ...options, _retried: true });
+      }
       const newToken = await refreshAccessToken();
       if (newToken) {
         return request(method, normalizedUrl, body, { ...options, _retried: true });
       }
     }
-    handleUnauthenticatedSession();
+    if (lastRefreshFailureReason === 'unauthorized') {
+      handleUnauthenticatedSession();
+    }
   }
 
   const payload = await response.json().catch(() => ({
@@ -166,6 +184,9 @@ export async function apiDownloadText(url, _retried = false) {
     const refreshed = await refreshAccessToken();
     if (refreshed) {
       return apiDownloadText(normalizedUrl, true);
+    }
+    if (lastRefreshFailureReason === 'unauthorized') {
+      handleUnauthenticatedSession();
     }
   }
   if (!res.ok) {
