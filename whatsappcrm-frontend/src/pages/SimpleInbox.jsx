@@ -46,6 +46,7 @@ const SimpleInbox = () => {
         selectedConvId,
         setSelectedConvId,
         fetchInboxData,
+        fetchMessages,
         loadingInbox,
         searchTerm,
         setSearchTerm,
@@ -93,9 +94,9 @@ const SimpleInbox = () => {
 
         const handleIncomingMessage = (msg) => {
             if (!msg?.conversationId) return;
+            let conversationMissing = false;
             useWhatsAppStore.setState((state) => {
                 const existing = state.messagesStore[msg.conversationId] || [];
-                if (existing.some((m) => m.id === msg.id)) return state;
                 const normalized = {
                     id: msg.id,
                     conversation_id: msg.conversationId,
@@ -110,10 +111,21 @@ const SimpleInbox = () => {
                     status: msg.status || null,
                     error_reason: msg.errorReason || null,
                 };
+                const existingIndex = existing.findIndex((m) => m.id === msg.id);
+                const nextMessages =
+                    existingIndex >= 0
+                        ? existing.map((m, idx) => (idx === existingIndex ? { ...m, ...normalized } : m))
+                        : [...existing, normalized];
+
+                const hasConv = state.conversations.some((c) => c.id === msg.conversationId);
+                if (!hasConv) conversationMissing = true;
+                const isActiveConv = selectedConvRef.current === msg.conversationId;
+                const isInboundCustomer = normalized.sender_type === 'Customer';
+
                 return {
                     messagesStore: {
                         ...state.messagesStore,
-                        [msg.conversationId]: [...existing, normalized],
+                        [msg.conversationId]: nextMessages,
                     },
                     conversations: state.conversations.map((c) =>
                         c.id === msg.conversationId
@@ -122,11 +134,17 @@ const SimpleInbox = () => {
                                   last_message: normalized.message,
                                   last_message_time: normalized.created_at,
                                   last_message_status: normalized.status,
+                                  ...(isInboundCustomer && !isActiveConv
+                                      ? { unread_count: (c.unread_count || 0) + 1 }
+                                      : {}),
                               }
                             : c
                     ),
                 };
             });
+            if (conversationMissing) {
+                fetchInboxData(scopedTenantId);
+            }
         };
 
         const handleConversationUpdated = () => {
@@ -152,6 +170,8 @@ const SimpleInbox = () => {
     const messagesEndRef = useRef(null);
     const messagesContainerRef = useRef(null);
     const textareaRef = useRef(null);
+    const selectedConvRef = useRef(null);
+    const prevSelectedConvRef = useRef(null);
 
     const tabParam = searchParams.get('tab') || searchParams.get('module') || 'inbox';
     const activeModule = isAgent
@@ -197,6 +217,13 @@ const SimpleInbox = () => {
     const isTelegramConv = (selectedConv?.channel || '').toLowerCase() === 'telegram';
     const messages = selectedConv ? (messagesStore[selectedConv.id] || []) : [];
 
+    useEffect(() => {
+        selectedConvRef.current = selectedConv?.id || null;
+        if (isApiAuthEnabled() && selectedConv?.id) {
+            fetchMessages(selectedConv.id);
+        }
+    }, [selectedConv?.id, fetchMessages]);
+
     const workspaceAgents = (users || []).filter((u) =>
         normalizeRoleKey(u.role) === 'AGENT' &&
         u.status === 'Active' &&
@@ -213,13 +240,17 @@ const SimpleInbox = () => {
         return `24h Window: ${hrs}h ${mins}m`;
     };
 
-    // Scroll to bottom on message change or conversation select (scoped to message container only)
+    // Scroll to bottom on conversation switch or when already near the bottom of the thread
     useEffect(() => {
         const el = messagesContainerRef.current;
-        if (el) {
+        if (!el) return;
+        const switchedConv = prevSelectedConvRef.current !== selectedConv?.id;
+        prevSelectedConvRef.current = selectedConv?.id || null;
+        const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+        if (switchedConv || distanceFromBottom < 140) {
             el.scrollTop = el.scrollHeight;
         }
-    }, [messages, selectedConvId]);
+    }, [messages, selectedConv?.id]);
 
     // Handle send with Enter (Shift+Enter for newline)
     const handleKeyDown = (e) => {
@@ -1020,31 +1051,39 @@ const SimpleInbox = () => {
                                                     </div>
                                                 ) : (
                                                     messages.map((msg) => {
-                                                        const isAgent = msg.sender_type === 'Agent';
+                                                        const isOutgoing = msg.sender_type !== 'Customer';
 
                                                         return (
                                                             <div
                                                                 key={msg.id}
-                                                                className={`flex min-w-0 ${isAgent ? 'justify-end' : 'justify-start'}`}
+                                                                className={`flex min-w-0 ${isOutgoing ? 'justify-end' : 'justify-start'}`}
                                                             >
                                                                 <div
-                                                                    className={`max-w-[85%] sm:max-w-[70%] min-w-0 rounded-2xl p-3.5 relative shadow-sm transition-all ${isAgent
+                                                                    className={`max-w-[85%] sm:max-w-[70%] min-w-0 rounded-2xl p-3.5 relative shadow-sm transition-all ${isOutgoing
                                                                         ? 'bg-purple-600 text-white rounded-tr-sm'
                                                                         : 'max-lg:!bg-white bg-[#1C1F26] border border-[#BAE3FF] lg:border-[#2D333B] text-[#182B36] lg:text-slate-200 rounded-tl-sm'
                                                                         }`}
                                                                 >
                                                                     <p
-                                                                        className={`text-sm leading-relaxed whitespace-pre-wrap break-words ${!isAgent ? 'max-lg:!text-[#182B36] max-lg:font-medium' : ''
+                                                                        className={`text-sm leading-relaxed whitespace-pre-wrap break-words ${!isOutgoing ? 'max-lg:!text-[#182B36] max-lg:font-medium' : ''
                                                                             }`}
                                                                     >
                                                                         {msg.message}
                                                                     </p>
 
                                                                     {/* Message Metadata & Delivery Tracking Ticks */}
-                                                                    <div className={`flex items-center justify-end gap-1.5 mt-1.5 pt-1 text-[10px] ${isAgent
+                                                                    <div className={`flex items-center justify-end gap-1.5 mt-1.5 pt-1 text-[10px] ${isOutgoing
                                                                         ? 'border-t border-white/15 text-white/90'
                                                                         : 'border-t border-sky-100 text-[#486581] lg:border-white/10 lg:opacity-80'
                                                                         }`}>
+                                                                        {msg.sender_type === 'AI' && (
+                                                                            <span
+                                                                                className="px-1.5 py-0.5 rounded bg-white/15 text-[9px] font-bold uppercase tracking-wider"
+                                                                                title="AI Auto-Reply"
+                                                                            >
+                                                                                AI
+                                                                            </span>
+                                                                        )}
                                                                         {msg.origin === 'WHATSAPP_BUSINESS_APP' && (
                                                                             <span
                                                                                 className="px-1.5 py-0.5 rounded bg-white/15 text-[9px] font-bold uppercase tracking-wider"
@@ -1065,8 +1104,8 @@ const SimpleInbox = () => {
                                                                             {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                                                         </span>
 
-                                                                        {/* Delivery Status Indicator for Agent Messages */}
-                                                                        {isAgent && (
+                                                                        {/* Delivery Status Indicator for Outgoing Messages */}
+                                                                        {isOutgoing && (
                                                                             <div
                                                                                 className={`flex items-center gap-1 select-none ${isApiAuthEnabled() ? '' : 'cursor-pointer'}`}
                                                                                 onClick={() => {
