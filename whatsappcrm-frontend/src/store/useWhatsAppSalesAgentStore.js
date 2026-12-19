@@ -159,6 +159,7 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
     connectionTestResult: null,
     loadingSalesAgent: false,
     salesAgentError: null,
+    aiRepliesLogged: null,
 
     fetchAiAgent: async (customerId = null) => {
         if (!isApiAuthEnabled()) return;
@@ -201,6 +202,8 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
                     knowledgeBase: kb,
                 },
                 ...(liveLogs ? { activityHistory: liveLogs } : {}),
+                aiRepliesLogged:
+                    typeof data.stats?.aiRepliesLogged === 'number' ? data.stats.aiRepliesLogged : null,
                 loadingSalesAgent: false,
                 salesAgentError: null,
             }));
@@ -399,17 +402,27 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
         return updated.knowledgeBase.find((k) => k.id === kbId);
     },
 
-    uploadKnowledgePdf: async ({ title, type = 'document', pdfBase64 }) => {
+    uploadKnowledgePdf: async ({ file, title, type = 'document', pdfBase64 }) => {
         if (isApiAuthEnabled()) {
             const rawType = String(type || 'document').toLowerCase();
             const safeType = ['faq', 'document', 'product', 'service', 'pricing', 'policy'].includes(rawType) ? rawType : 'document';
-            const res = await apiRequest('/ai-agent/knowledge/pdf', {
-                method: 'POST',
-                body: {
+            let requestBody;
+            if (typeof File !== 'undefined' && file instanceof File) {
+                const formData = new FormData();
+                formData.append('file', file);
+                formData.append('title', String(title || file.name.replace(/\.pdf$/i, '') || 'Uploaded PDF').trim());
+                formData.append('type', safeType);
+                requestBody = formData;
+            } else {
+                requestBody = {
                     title: String(title || 'Uploaded PDF').trim(),
                     type: safeType,
                     pdfBase64,
-                },
+                };
+            }
+            const res = await apiRequest('/ai-agent/knowledge/pdf', {
+                method: 'POST',
+                body: requestBody,
             });
             const created = res?.data;
             set((state) => ({
@@ -755,8 +768,11 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
     getDashboardStats: () => {
         const config = get().config;
         const activities = get().activityHistory || [];
+        const persistedCount = get().aiRepliesLogged;
         const repliesCount = isApiAuthEnabled()
-            ? activities.filter(a => a.status === 'Success' && a.activityType !== 'PromptTest' && a.activityType !== 'ConnectionTest').length
+            ? (typeof persistedCount === 'number'
+                ? persistedCount
+                : activities.filter(a => a.status === 'Success' && a.activityType === 'AutoReply').length)
             : activities.filter(a => a.activityType === 'Simulated Reply').length;
         const testsCount = activities.filter(a => a.activityType === 'Connection Test' || a.activityType === 'PromptTest').length;
         const activeProviderObj = get().providers[config.selectedProvider] || get().providers.chatgpt;

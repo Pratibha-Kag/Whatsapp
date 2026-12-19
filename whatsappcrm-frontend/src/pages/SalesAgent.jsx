@@ -47,6 +47,7 @@ const SalesAgent = () => {
     const [kbContent, setKbContent] = useState('');
     const [editingKbId, setEditingKbId] = useState(null);
     const [uploadingPdf, setUploadingPdf] = useState(false);
+    const [pdfUploadStatus, setPdfUploadStatus] = useState(null);
     const [instructionsDraft, setInstructionsDraft] = useState('');
     const [toneDraft, setToneDraft] = useState('Professional & Helpful');
     const [capDraft, setCapDraft] = useState(50);
@@ -66,7 +67,10 @@ const SalesAgent = () => {
     }, [fetchAiAgent]);
 
     useEffect(() => {
-        setInstructionsDraft(config.businessGuidelines || '');
+        setInstructionsDraft(
+            config.businessGuidelines ||
+                'Reply politely, concisely, and helpfully in the customer’s language using the Business Knowledge Base for business-specific details.'
+        );
         setToneDraft(config.tone || 'Professional & Helpful');
         setCapDraft(config.monthlySpendCapUsd ?? 50);
     }, [config.businessGuidelines, config.tone, config.monthlySpendCapUsd]);
@@ -117,28 +121,30 @@ const SalesAgent = () => {
         e.target.value = '';
         const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
         if (!isPdf) {
-            setActionNotice({ type: 'error', text: 'Please select a valid PDF (.pdf) file.' });
+            const msg = 'Only PDF (.pdf) files are allowed.';
+            setPdfUploadStatus({ fileName: file.name, status: 'error', message: msg });
+            setActionNotice({ type: 'error', text: msg });
             return;
         }
-        if (file.size > 1.4 * 1024 * 1024) {
-            setActionNotice({ type: 'error', text: 'PDF file must be 1.4 MB or smaller.' });
+        if (file.size > 5 * 1024 * 1024) {
+            const msg = 'PDF file exceeds the maximum 5 MB limit.';
+            setPdfUploadStatus({ fileName: file.name, status: 'error', message: msg });
+            setActionNotice({ type: 'error', text: msg });
             return;
         }
         setUploadingPdf(true);
+        setPdfUploadStatus({ fileName: file.name, status: 'uploading', message: 'Extracting text and saving...' });
         try {
-            const pdfBase64 = await new Promise((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(String(reader.result || ''));
-                reader.onerror = () => reject(new Error('Failed to read PDF file'));
-                reader.readAsDataURL(file);
-            });
             const title = kbTitle.trim() || file.name.replace(/\.pdf$/i, '');
-            await uploadKnowledgePdf({ title, type: 'document', pdfBase64 });
+            await uploadKnowledgePdf({ file, title, type: 'document' });
             setKbTitle('');
+            setPdfUploadStatus({ fileName: file.name, status: 'uploaded', message: 'Uploaded & indexed in Knowledge Base' });
             setActionNotice({ type: 'success', text: `PDF "${file.name}" extracted and added to Knowledge Base.` });
             setTimeout(() => setActionNotice(null), 3500);
         } catch (err) {
-            setActionNotice({ type: 'error', text: err?.message || 'Failed to extract PDF text.' });
+            const msg = err?.message || 'Failed to extract PDF text.';
+            setPdfUploadStatus({ fileName: file.name, status: 'error', message: msg });
+            setActionNotice({ type: 'error', text: msg });
         } finally {
             setUploadingPdf(false);
         }
@@ -541,7 +547,7 @@ const SalesAgent = () => {
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div>
                                     <h3 className="font-bold text-sm text-white">Business Knowledge Base</h3>
-                                    <p className="text-[11px] text-slate-400">Add FAQs, products, services, pricing, policies, or upload PDF brochures.</p>
+                                    <p className="text-[11px] text-slate-400">Add FAQs, products, services, pricing, policies, or upload PDF brochures. <span className="text-slate-300 font-medium">Maximum PDF size: 5 MB</span></p>
                                 </div>
                                 <div className="flex items-center gap-2">
                                     <input
@@ -562,6 +568,18 @@ const SalesAgent = () => {
                                     <span className="text-xs text-slate-400 shrink-0">{(config.knowledgeBase || []).length} items</span>
                                 </div>
                             </div>
+                            {pdfUploadStatus && (
+                                <div className={`text-[11px] px-3 py-2 rounded-xl border flex items-center justify-between gap-2 ${
+                                    pdfUploadStatus.status === 'error'
+                                        ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                                        : pdfUploadStatus.status === 'uploaded'
+                                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                                            : 'bg-purple-500/10 border-purple-500/30 text-purple-200'
+                                }`}>
+                                    <span className="truncate font-medium">{pdfUploadStatus.fileName}</span>
+                                    <span className="shrink-0">{pdfUploadStatus.message}</span>
+                                </div>
+                            )}
                             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                                 <select
                                     aria-label="Knowledge source type"

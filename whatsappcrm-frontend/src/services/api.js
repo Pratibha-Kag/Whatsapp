@@ -100,8 +100,10 @@ async function request(method, url, body, options = {}) {
     await refreshAccessToken();
   }
 
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+
   const headers = {
-    ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    ...(body !== undefined && !isFormData ? { 'Content-Type': 'application/json' } : {}),
     ...(options.headers || {}),
   };
 
@@ -114,7 +116,7 @@ async function request(method, url, body, options = {}) {
     credentials: 'include',
     cache: 'no-store',
     headers,
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    ...(body !== undefined ? { body: isFormData ? body : JSON.stringify(body) } : {}),
   });
 
   if (response.status === 401 && !isAuthEndpoint) {
