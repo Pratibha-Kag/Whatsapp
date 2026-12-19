@@ -57,6 +57,7 @@ const SalesAgent = () => {
     const [userInput, setUserInput] = useState('');
     const [actionNotice, setActionNotice] = useState(null);
     const chatEndRef = useRef(null);
+    const chatContainerRef = useRef(null);
     const pdfInputRef = useRef(null);
 
     const stats = getDashboardStats();
@@ -64,7 +65,17 @@ const SalesAgent = () => {
 
     useEffect(() => {
         fetchAiAgent();
-    }, [fetchAiAgent]);
+        if (!apiMode) return undefined;
+        const refresh = () => {
+            fetchAiAgent().catch(() => {});
+        };
+        const intervalId = setInterval(refresh, 15000);
+        window.addEventListener('focus', refresh);
+        return () => {
+            clearInterval(intervalId);
+            window.removeEventListener('focus', refresh);
+        };
+    }, [fetchAiAgent, apiMode]);
 
     useEffect(() => {
         setInstructionsDraft(
@@ -164,9 +175,14 @@ const SalesAgent = () => {
         }
     };
 
-    // Scroll to bottom of chat
+    // Scroll only the Test AI Reply container to bottom when new messages arrive
     useEffect(() => {
-        chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        const el = chatContainerRef.current;
+        if (el) {
+            el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+        } else {
+            chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
     }, [chatMessages, isTyping]);
 
     const handleSendMessage = (e) => {
@@ -1031,7 +1047,7 @@ const SalesAgent = () => {
                     )}
 
                     {/* Chat Messages Stream */}
-                    <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-2.5 sm:space-y-3 bg-[#111318]">
+                    <div ref={chatContainerRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-2.5 sm:space-y-3 bg-[#111318]">
                         {apiMode && chatMessages.length === 0 && !isTyping && (
                             <div className="h-full flex items-center justify-center text-center px-4">
                                 <p className="text-xs text-slate-400 max-w-xs leading-relaxed">

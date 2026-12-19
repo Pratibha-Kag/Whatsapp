@@ -160,6 +160,7 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
     loadingSalesAgent: false,
     salesAgentError: null,
     aiRepliesLogged: null,
+    activeCustomerId: null,
 
     fetchAiAgent: async (customerId = null) => {
         if (!isApiAuthEnabled()) return;
@@ -188,25 +189,32 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
                       timestamp: l.createdAt,
                   }))
                 : null;
-            set((state) => ({
-                config: {
-                    ...state.config,
-                    agentEnabled: cfg.agentEnabled ?? state.config.agentEnabled,
-                    automationEnabled: cfg.automationEnabled ?? state.config.automationEnabled,
-                    selectedProvider: cfg.selectedProvider || state.config.selectedProvider,
-                    autoFallbackEnabled: cfg.autoFallbackEnabled ?? state.config.autoFallbackEnabled,
-                    fallbackProvider: cfg.fallbackProvider ?? state.config.fallbackProvider,
-                    monthlySpendCapUsd: cfg.monthlySpendCapUsd ?? state.config.monthlySpendCapUsd,
-                    businessGuidelines: cfg.systemInstructions ?? state.config.businessGuidelines,
-                    ...(cfg.settings && typeof cfg.settings === 'object' ? cfg.settings : {}),
-                    knowledgeBase: kb,
-                },
-                ...(liveLogs ? { activityHistory: liveLogs } : {}),
-                aiRepliesLogged:
-                    typeof data.stats?.aiRepliesLogged === 'number' ? data.stats.aiRepliesLogged : null,
-                loadingSalesAgent: false,
-                salesAgentError: null,
-            }));
+            set((state) => {
+                const nextCustomerId = cfg.customerId ?? customerId ?? state.activeCustomerId;
+                const workspaceChanged =
+                    Boolean(state.activeCustomerId && nextCustomerId && state.activeCustomerId !== nextCustomerId);
+                return {
+                    activeCustomerId: nextCustomerId || null,
+                    ...(workspaceChanged ? { chatMessages: [], connectionTestResult: null } : {}),
+                    config: {
+                        ...state.config,
+                        agentEnabled: cfg.agentEnabled ?? state.config.agentEnabled,
+                        automationEnabled: cfg.automationEnabled ?? state.config.automationEnabled,
+                        selectedProvider: cfg.selectedProvider || state.config.selectedProvider,
+                        autoFallbackEnabled: cfg.autoFallbackEnabled ?? state.config.autoFallbackEnabled,
+                        fallbackProvider: cfg.fallbackProvider ?? state.config.fallbackProvider,
+                        monthlySpendCapUsd: cfg.monthlySpendCapUsd ?? state.config.monthlySpendCapUsd,
+                        businessGuidelines: cfg.systemInstructions ?? state.config.businessGuidelines,
+                        ...(cfg.settings && typeof cfg.settings === 'object' ? cfg.settings : {}),
+                        knowledgeBase: kb,
+                    },
+                    ...(liveLogs ? { activityHistory: liveLogs } : {}),
+                    aiRepliesLogged:
+                        typeof data.stats?.aiRepliesLogged === 'number' ? data.stats.aiRepliesLogged : null,
+                    loadingSalesAgent: false,
+                    salesAgentError: null,
+                };
+            });
         } catch (err) {
             set({ loadingSalesAgent: false, salesAgentError: err?.message || 'Failed to load AI Sales Agent' });
             throw err;
