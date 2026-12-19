@@ -31,6 +31,7 @@ const CampaignDetailsModal = () => {
         id,
         name,
         description,
+        channel,
         type,
         status,
         templateName,
@@ -47,6 +48,8 @@ const CampaignDetailsModal = () => {
         recipients = []
     } = selectedCampaign;
 
+    const isTelegram = String(channel || '').toLowerCase() === 'telegram';
+    const sentRate = totalRecipients > 0 ? Math.round(((stats.sent || 0) / totalRecipients) * 100) : 0;
     const deliveryRate = stats.sent > 0 ? Math.round((stats.delivered / stats.sent) * 100) : 0;
     const readRate = stats.delivered > 0 ? Math.round((stats.read / stats.delivered) * 100) : 0;
 
@@ -216,13 +219,21 @@ const CampaignDetailsModal = () => {
                         </div>
                         <div className="p-3 bg-[#111318] rounded-xl border border-[#2D333B] min-w-0">
                             <span className="text-[10px] text-cyan-400 uppercase font-semibold block">Delivered</span>
-                            <p className="text-xl font-bold text-cyan-400 mt-0.5">{stats.delivered}</p>
-                            <span className="text-[11px] sm:text-[10px] text-cyan-400 font-semibold">{deliveryRate}% rate</span>
+                            <p className={`font-bold mt-0.5 ${isTelegram ? 'text-sm text-slate-400 pt-1' : 'text-xl text-cyan-400'}`}>
+                                {isTelegram ? 'Not Available' : stats.delivered}
+                            </p>
+                            <span className="text-[11px] sm:text-[10px] text-cyan-400 font-semibold">
+                                {isTelegram ? 'Telegram Bot API' : `${deliveryRate}% rate`}
+                            </span>
                         </div>
                         <div className="p-3 bg-[#111318] rounded-xl border border-[#2D333B] min-w-0">
                             <span className="text-[10px] text-[#25D366] uppercase font-semibold block">Read / Opened</span>
-                            <p className="text-xl font-bold text-[#25D366] mt-0.5">{stats.read}</p>
-                            <span className="text-[11px] sm:text-[10px] text-[#25D366] font-semibold">{readRate}% rate</span>
+                            <p className={`font-bold mt-0.5 ${isTelegram ? 'text-sm text-slate-400 pt-1' : 'text-xl text-[#25D366]'}`}>
+                                {isTelegram ? 'Not Available' : stats.read}
+                            </p>
+                            <span className="text-[11px] sm:text-[10px] text-[#25D366] font-semibold">
+                                {isTelegram ? 'No read receipts' : `${readRate}% rate`}
+                            </span>
                         </div>
                         <div className="p-3 bg-[#111318] rounded-xl border border-[#2D333B] min-w-0">
                             <span className="text-[10px] text-rose-400 uppercase font-semibold block">Failed</span>
@@ -240,32 +251,51 @@ const CampaignDetailsModal = () => {
                     <div className="space-y-1.5 bg-[#111318] p-3.5 sm:p-4 rounded-xl border border-[#2D333B]">
                         <div className="flex flex-wrap justify-between gap-1 text-xs text-slate-400">
                             <span className="font-semibold text-white">Broadcast Delivery Telemetry</span>
-                            <span>{stats.delivered} of {totalRecipients} successfully reached</span>
+                            <span>
+                                {isTelegram
+                                    ? `Sent: ${stats.sent || 0}/${totalRecipients} (${sentRate}%)`
+                                    : `${stats.delivered} of ${totalRecipients} successfully reached`}
+                            </span>
                         </div>
                         <div className="w-full h-3 bg-[#1C1F26] rounded-full overflow-hidden flex">
                             {totalRecipients > 0 && (
-                                <>
-                                    <div 
-                                        style={{ width: `${(stats.read / totalRecipients) * 100}%` }} 
-                                        className="h-full bg-[#25D366] transition-all duration-500" 
-                                        title={`Read: ${stats.read}`}
-                                    />
-                                    <div 
-                                        style={{ width: `${((stats.delivered - stats.read) / totalRecipients) * 100}%` }} 
-                                        className="h-full bg-cyan-500 transition-all duration-500" 
-                                        title={`Delivered (Unread): ${stats.delivered - stats.read}`}
-                                    />
-                                    <div 
-                                        style={{ width: `${((stats.sent - stats.delivered) / totalRecipients) * 100}%` }} 
-                                        className="h-full bg-blue-500 transition-all duration-500" 
-                                        title={`In Transit: ${stats.sent - stats.delivered}`}
-                                    />
-                                    <div 
-                                        style={{ width: `${(stats.failed / totalRecipients) * 100}%` }} 
-                                        className="h-full bg-rose-500 transition-all duration-500" 
-                                        title={`Failed: ${stats.failed}`}
-                                    />
-                                </>
+                                isTelegram ? (
+                                    <>
+                                        <div
+                                            style={{ width: `${((stats.sent || 0) / totalRecipients) * 100}%` }}
+                                            className="h-full bg-blue-500 transition-all duration-500"
+                                            title={`Sent: ${stats.sent || 0}`}
+                                        />
+                                        <div
+                                            style={{ width: `${((stats.failed || 0) / totalRecipients) * 100}%` }}
+                                            className="h-full bg-rose-500 transition-all duration-500"
+                                            title={`Failed: ${stats.failed || 0}`}
+                                        />
+                                    </>
+                                ) : (
+                                    <>
+                                        <div 
+                                            style={{ width: `${(stats.read / totalRecipients) * 100}%` }} 
+                                            className="h-full bg-[#25D366] transition-all duration-500" 
+                                            title={`Read: ${stats.read}`}
+                                        />
+                                        <div 
+                                            style={{ width: `${((stats.delivered - stats.read) / totalRecipients) * 100}%` }} 
+                                            className="h-full bg-cyan-500 transition-all duration-500" 
+                                            title={`Delivered (Unread): ${stats.delivered - stats.read}`}
+                                        />
+                                        <div 
+                                            style={{ width: `${((stats.sent - stats.delivered) / totalRecipients) * 100}%` }} 
+                                            className="h-full bg-blue-500 transition-all duration-500" 
+                                            title={`In Transit: ${stats.sent - stats.delivered}`}
+                                        />
+                                        <div 
+                                            style={{ width: `${(stats.failed / totalRecipients) * 100}%` }} 
+                                            className="h-full bg-rose-500 transition-all duration-500" 
+                                            title={`Failed: ${stats.failed}`}
+                                        />
+                                    </>
+                                )
                             )}
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pt-1">

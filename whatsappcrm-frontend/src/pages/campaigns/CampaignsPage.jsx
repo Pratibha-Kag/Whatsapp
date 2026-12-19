@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { 
     Send, Plus, Search, Filter, Layers, Users, Clock, 
     CheckCircle2, AlertTriangle, Play, Pause, Copy, Trash2, 
@@ -9,6 +9,7 @@ import useWhatsAppCampaignStore from '../../store/useWhatsAppCampaignStore';
 import useWhatsAppAudienceStore from '../../store/useWhatsAppAudienceStore';
 import useAppStore, { normalizeRoleKey } from '../../store/useStore';
 import { resolveScopedCustomerId } from '../../lib/crmUtils';
+import { getSocketClient } from '../../services/socket';
 import CampaignWizardModal from '../../components/whatsapp/campaigns/CampaignWizardModal';
 import CampaignDetailsModal from '../../components/whatsapp/campaigns/CampaignDetailsModal';
 import CampaignDeleteModal from '../../components/whatsapp/campaigns/CampaignDeleteModal';
@@ -17,7 +18,9 @@ import CampaignCancelModal from '../../components/whatsapp/campaigns/CampaignCan
 const CampaignsPage = () => {
     const {
         campaigns,
+        selectedCampaign,
         fetchCampaigns,
+        fetchCampaignDetails,
         searchQuery,
         statusFilter,
         typeFilter,
@@ -42,11 +45,41 @@ const CampaignsPage = () => {
     const { role, user, selectedAccount } = useAppStore();
     const isSuperAdmin = normalizeRoleKey(role) === 'SUPER_ADMIN';
     const scopedTenantId = resolveScopedCustomerId(role, selectedAccount, 'All', user);
+    const selectedCampaignIdRef = useRef(null);
+
+    useEffect(() => {
+        selectedCampaignIdRef.current = selectedCampaign?.id || null;
+    }, [selectedCampaign?.id]);
 
     useEffect(() => {
         fetchCampaigns(scopedTenantId);
         fetchAudiences(scopedTenantId);
     }, [fetchCampaigns, fetchAudiences, scopedTenantId]);
+
+    useEffect(() => {
+        const socket = getSocketClient();
+        if (!socket) return;
+
+        const handleCampaignUpdated = (payload) => {
+            if (
+                payload?.customerId &&
+                !isSuperAdmin &&
+                scopedTenantId !== 'All' &&
+                payload.customerId !== scopedTenantId
+            ) {
+                return;
+            }
+            fetchCampaigns(scopedTenantId);
+            if (selectedCampaignIdRef.current && payload?.id === selectedCampaignIdRef.current) {
+                fetchCampaignDetails(selectedCampaignIdRef.current);
+            }
+        };
+
+        socket.on('campaign:updated', handleCampaignUpdated);
+        return () => {
+            socket.off('campaign:updated', handleCampaignUpdated);
+        };
+    }, [fetchCampaigns, fetchCampaignDetails, isSuperAdmin, scopedTenantId]);
 
     const overallStats = getOverallStats();
 
@@ -255,6 +288,7 @@ const CampaignsPage = () => {
                                         id,
                                         name,
                                         description,
+                                        channel,
                                         type,
                                         status,
                                         templateName,
@@ -266,6 +300,8 @@ const CampaignsPage = () => {
                                         createdAt
                                     } = camp;
 
+                                    const isTelegram = String(channel || '').toLowerCase() === 'telegram';
+                                    const sentPct = totalRecipients > 0 ? Math.round(((stats.sent || 0) / totalRecipients) * 100) : 0;
                                     const deliveryPct = totalRecipients > 0 ? Math.round((stats.delivered / totalRecipients) * 100) : 0;
 
                                     return (
@@ -341,27 +377,55 @@ const CampaignsPage = () => {
                                             {/* 5. Delivery Telemetry */}
                                             <td className="py-3.5 px-4 min-w-[160px]">
                                                 <div className="space-y-1.5">
-                                                    <div className="flex items-center justify-between text-[11px]">
-                                                        <span className="text-slate-400">
-                                                            {stats.delivered} / {totalRecipients} ({deliveryPct}%)
-                                                        </span>
-                                                        <span className="text-[#25D366] font-medium flex items-center gap-0.5">
-                                                            <CheckCheck className="w-3 h-3" /> {stats.read}
-                                                        </span>
+                                                    <div className="flex items-center justify-between text-[11px] gap-2">
+                                                        {isTelegram ? (
+                                                            <>
+                                                                <span className="text-blue-400 font-medium">
+                                                                    Sent: {stats.sent || 0}/{totalRecipients} ({sentPct}%)
+                                                                </span>
+                                                                <span className="text-slate-500 text-[10px]" title="Telegram Bot API does not provide delivery/read receipts">
+                                                                    Receipts N/A
+                                                                </span>
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <span className="text-slate-400">
+                                                                    {stats.delivered} / {totalRecipients} ({deliveryPct}%)
+                                                                </span>
+                                                                <span className="text-[#25D366] font-medium flex items-center gap-0.5">
+                                                                    <CheckCheck className="w-3 h-3" /> {stats.read}
+                                                                </span>
+                                                            </>
+                                                        )}
                                                     </div>
                                                     <div className="w-full h-1.5 bg-[#1C1F26] rounded-full overflow-hidden flex">
-                                                        <div 
-                                                            style={{ width: `${totalRecipients > 0 ? (stats.read / totalRecipients) * 100 : 0}%` }} 
-                                                            className="h-full bg-[#25D366]" 
-                                                        />
-                                                        <div 
-                                                            style={{ width: `${totalRecipients > 0 ? ((stats.delivered - stats.read) / totalRecipients) * 100 : 0}%` }} 
-                                                            className="h-full bg-cyan-400" 
-                                                        />
-                                                        <div 
-                                                            style={{ width: `${totalRecipients > 0 ? (stats.failed / totalRecipients) * 100 : 0}%` }} 
-                                                            className="h-full bg-rose-500" 
-                                                        />
+                                                        {isTelegram ? (
+                                                            <>
+                                                                <div
+                                                                    style={{ width: `${totalRecipients > 0 ? ((stats.sent || 0) / totalRecipients) * 100 : 0}%` }}
+                                                                    className="h-full bg-blue-400"
+                                                                />
+                                                                <div
+                                                                    style={{ width: `${totalRecipients > 0 ? ((stats.failed || 0) / totalRecipients) * 100 : 0}%` }}
+                                                                    className="h-full bg-rose-500"
+                                                                />
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <div 
+                                                                    style={{ width: `${totalRecipients > 0 ? (stats.read / totalRecipients) * 100 : 0}%` }} 
+                                                                    className="h-full bg-[#25D366]" 
+                                                                />
+                                                                <div 
+                                                                    style={{ width: `${totalRecipients > 0 ? ((stats.delivered - stats.read) / totalRecipients) * 100 : 0}%` }} 
+                                                                    className="h-full bg-cyan-400" 
+                                                                />
+                                                                <div 
+                                                                    style={{ width: `${totalRecipients > 0 ? (stats.failed / totalRecipients) * 100 : 0}%` }} 
+                                                                    className="h-full bg-rose-500" 
+                                                                />
+                                                            </>
+                                                        )}
                                                     </div>
                                                 </div>
                                             </td>
