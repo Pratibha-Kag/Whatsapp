@@ -35,6 +35,8 @@ const SalesAgent = () => {
         simulateConnectionTest,
         updateConfig,
         addKnowledgeItem,
+        updateKnowledgeItem,
+        uploadKnowledgePdf,
         removeKnowledgeItem,
         getDashboardStats
     } = useWhatsAppSalesAgentStore();
@@ -43,7 +45,10 @@ const SalesAgent = () => {
     const [kbTitle, setKbTitle] = useState('');
     const [kbType, setKbType] = useState(apiMode ? 'faq' : 'FAQ');
     const [kbContent, setKbContent] = useState('');
+    const [editingKbId, setEditingKbId] = useState(null);
+    const [uploadingPdf, setUploadingPdf] = useState(false);
     const [instructionsDraft, setInstructionsDraft] = useState('');
+    const [toneDraft, setToneDraft] = useState('Professional & Helpful');
     const [capDraft, setCapDraft] = useState(50);
     const [savingInstructions, setSavingInstructions] = useState(false);
     const [savingCap, setSavingCap] = useState(false);
@@ -51,6 +56,7 @@ const SalesAgent = () => {
     const [userInput, setUserInput] = useState('');
     const [actionNotice, setActionNotice] = useState(null);
     const chatEndRef = useRef(null);
+    const pdfInputRef = useRef(null);
 
     const stats = getDashboardStats();
     const activeProvider = providers[config.selectedProvider] || providers.chatgpt;
@@ -61,17 +67,80 @@ const SalesAgent = () => {
 
     useEffect(() => {
         setInstructionsDraft(config.businessGuidelines || '');
+        setToneDraft(config.tone || 'Professional & Helpful');
         setCapDraft(config.monthlySpendCapUsd ?? 50);
-    }, [config.businessGuidelines, config.monthlySpendCapUsd]);
+    }, [config.businessGuidelines, config.tone, config.monthlySpendCapUsd]);
 
     const handleSaveInstructions = async () => {
         setSavingInstructions(true);
         try {
-            await updateConfig({ businessGuidelines: instructionsDraft.trim() });
-            setActionNotice({ type: 'success', text: 'AI instructions saved for live WhatsApp replies.' });
+            await updateConfig({
+                businessGuidelines: instructionsDraft.trim(),
+                tone: toneDraft,
+                settings: { tone: toneDraft },
+            });
+            setActionNotice({ type: 'success', text: 'AI instructions and reply tone saved for live WhatsApp replies.' });
             setTimeout(() => setActionNotice(null), 3500);
+        } catch (err) {
+            setActionNotice({ type: 'error', text: err?.message || 'Failed to save AI instructions.' });
         } finally {
             setSavingInstructions(false);
+        }
+    };
+
+    const handleKbSubmit = async () => {
+        if (!kbTitle.trim() || !kbContent.trim()) return;
+        try {
+            if (editingKbId) {
+                await updateKnowledgeItem(editingKbId, {
+                    type: kbType,
+                    title: kbTitle,
+                    content: kbContent,
+                });
+                setActionNotice({ type: 'success', text: 'Knowledge item updated.' });
+                setEditingKbId(null);
+            } else {
+                await addKnowledgeItem({ type: kbType, title: kbTitle, content: kbContent });
+                setActionNotice({ type: 'success', text: 'Knowledge item added.' });
+            }
+            setKbTitle('');
+            setKbContent('');
+            setTimeout(() => setActionNotice(null), 3000);
+        } catch (err) {
+            setActionNotice({ type: 'error', text: err?.message || 'Failed to save knowledge item.' });
+        }
+    };
+
+    const handlePdfUpload = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        e.target.value = '';
+        const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+        if (!isPdf) {
+            setActionNotice({ type: 'error', text: 'Please select a valid PDF (.pdf) file.' });
+            return;
+        }
+        if (file.size > 1.4 * 1024 * 1024) {
+            setActionNotice({ type: 'error', text: 'PDF file must be 1.4 MB or smaller.' });
+            return;
+        }
+        setUploadingPdf(true);
+        try {
+            const pdfBase64 = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result || ''));
+                reader.onerror = () => reject(new Error('Failed to read PDF file'));
+                reader.readAsDataURL(file);
+            });
+            const title = kbTitle.trim() || file.name.replace(/\.pdf$/i, '');
+            await uploadKnowledgePdf({ title, type: 'document', pdfBase64 });
+            setKbTitle('');
+            setActionNotice({ type: 'success', text: `PDF "${file.name}" extracted and added to Knowledge Base.` });
+            setTimeout(() => setActionNotice(null), 3500);
+        } catch (err) {
+            setActionNotice({ type: 'error', text: err?.message || 'Failed to extract PDF text.' });
+        } finally {
+            setUploadingPdf(false);
         }
     };
 
@@ -82,6 +151,8 @@ const SalesAgent = () => {
             await updateConfig({ monthlySpendCapUsd: parsed });
             setActionNotice({ type: 'success', text: `Monthly AI spend cap updated to $${parsed}.` });
             setTimeout(() => setActionNotice(null), 3500);
+        } catch (err) {
+            setActionNotice({ type: 'error', text: err?.message || 'Failed to update monthly spend cap.' });
         } finally {
             setSavingCap(false);
         }
@@ -192,9 +263,11 @@ const SalesAgent = () => {
             {/* Notification Banner */}
             {actionNotice && (
                 <div className={`p-3 rounded-xl text-xs flex items-center gap-2 animate-fade-in ${
-                    actionNotice.type === 'success' 
-                        ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400' 
-                        : 'bg-blue-500/10 border border-blue-500/30 text-blue-300'
+                    actionNotice.type === 'success'
+                        ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400'
+                        : actionNotice.type === 'error'
+                            ? 'bg-rose-500/10 border border-rose-500/30 text-rose-400'
+                            : 'bg-blue-500/10 border border-blue-500/30 text-blue-300'
                 }`}>
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                     <span>{actionNotice.text}</span>
@@ -438,6 +511,20 @@ const SalesAgent = () => {
                                     {savingInstructions ? 'Saving...' : 'Save'}
                                 </button>
                             </div>
+                            <div className="flex items-center gap-2">
+                                <label htmlFor="ai-reply-tone" className="text-[11px] font-semibold text-slate-400 shrink-0">Reply Tone:</label>
+                                <select
+                                    id="ai-reply-tone"
+                                    value={toneDraft}
+                                    onChange={(e) => setToneDraft(e.target.value)}
+                                    className="min-h-[34px] bg-[#111318] border border-[#2D333B] rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none focus:border-[#8B5CF6]"
+                                >
+                                    <option value="Professional & Helpful">Professional &amp; Helpful</option>
+                                    <option value="Friendly">Friendly</option>
+                                    <option value="Concise">Concise</option>
+                                    <option value="Consultative">Consultative</option>
+                                </select>
+                            </div>
                             <textarea
                                 rows={3}
                                 value={instructionsDraft}
@@ -454,9 +541,26 @@ const SalesAgent = () => {
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div>
                                     <h3 className="font-bold text-sm text-white">Business Knowledge Base</h3>
-                                    <p className="text-[11px] text-slate-400">Add your FAQs, products, policies, or business details for AI replies.</p>
+                                    <p className="text-[11px] text-slate-400">Add FAQs, products, services, pricing, policies, or upload PDF brochures.</p>
                                 </div>
-                                <span className="text-xs text-slate-400 shrink-0">{(config.knowledgeBase || []).length} items</span>
+                                <div className="flex items-center gap-2">
+                                    <input
+                                        ref={pdfInputRef}
+                                        type="file"
+                                        accept=".pdf,application/pdf"
+                                        onChange={handlePdfUpload}
+                                        className="hidden"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => pdfInputRef.current?.click()}
+                                        disabled={uploadingPdf}
+                                        className="min-h-[30px] px-2.5 py-1 rounded-lg bg-[#111318] border border-[#2D333B] hover:border-[#8B5CF6] text-xs font-semibold text-slate-200 transition-colors disabled:opacity-60"
+                                    >
+                                        {uploadingPdf ? 'Uploading PDF...' : 'Upload PDF'}
+                                    </button>
+                                    <span className="text-xs text-slate-400 shrink-0">{(config.knowledgeBase || []).length} items</span>
+                                </div>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                                 <select
@@ -467,8 +571,10 @@ const SalesAgent = () => {
                                 >
                                     <option value="faq">FAQ</option>
                                     <option value="product">Product</option>
-                                    <option value="policy">Policy</option>
-                                    <option value="document">Document</option>
+                                    <option value="service">Service</option>
+                                    <option value="pricing">Pricing</option>
+                                    <option value="policy">Business Policy</option>
+                                    <option value="document">PDF Document</option>
                                 </select>
                                 <input
                                     type="text"
@@ -482,27 +588,48 @@ const SalesAgent = () => {
                                     value={kbContent}
                                     onChange={(e) => setKbContent(e.target.value)}
                                     placeholder="Answer / summary text..."
-                                    className="sm:col-span-9 min-h-[38px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-1.5 text-xs text-white min-w-0"
+                                    className={editingKbId ? 'sm:col-span-7 min-h-[38px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-1.5 text-xs text-white min-w-0' : 'sm:col-span-9 min-h-[38px] bg-[#111318] border border-[#2D333B] rounded-xl px-3 py-1.5 text-xs text-white min-w-0'}
                                 />
                                 <button
                                     type="button"
-                                    onClick={() => {
-                                        if (!kbTitle.trim() || !kbContent.trim()) return;
-                                        addKnowledgeItem({ type: kbType, title: kbTitle, content: kbContent });
-                                        setKbTitle('');
-                                        setKbContent('');
-                                    }}
-                                    className="sm:col-span-3 min-h-[38px] bg-[#8B5CF6] hover:bg-[#7C3AED] text-white rounded-xl px-3 py-1.5 text-xs font-bold"
+                                    onClick={handleKbSubmit}
+                                    className={editingKbId ? 'sm:col-span-3 min-h-[38px] bg-[#8B5CF6] hover:bg-[#7C3AED] text-white rounded-xl px-3 py-1.5 text-xs font-bold' : 'sm:col-span-3 min-h-[38px] bg-[#8B5CF6] hover:bg-[#7C3AED] text-white rounded-xl px-3 py-1.5 text-xs font-bold'}
                                 >
-                                    Add KB
+                                    {editingKbId ? 'Save Edit' : 'Add KB'}
                                 </button>
+                                {editingKbId && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setEditingKbId(null);
+                                            setKbTitle('');
+                                            setKbContent('');
+                                            setKbType('faq');
+                                        }}
+                                        className="sm:col-span-2 min-h-[38px] bg-[#111318] border border-[#2D333B] text-slate-300 rounded-xl px-2 py-1.5 text-xs font-semibold"
+                                    >
+                                        Cancel
+                                    </button>
+                                )}
                             </div>
                             {(config.knowledgeBase || []).length > 0 && (
-                                <div className="flex flex-wrap gap-2 max-h-28 overflow-y-auto pt-1">
+                                <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto pt-1">
                                     {(config.knowledgeBase || []).map((item) => (
                                         <div key={item.id} className="inline-flex items-center gap-2 max-w-full min-w-0 bg-[#111318] border border-[#2D333B] rounded-xl px-2.5 py-1.5 text-xs text-slate-200">
-                                            <span className="font-black text-[#8B5CF6] shrink-0">{item.type}</span>
-                                            <span className="truncate min-w-0">{item.title}</span>
+                                            <span className="font-black text-[#8B5CF6] uppercase shrink-0">{item.type}</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setEditingKbId(item.id);
+                                                    setKbType(String(item.type || 'faq').toLowerCase());
+                                                    setKbTitle(item.title || '');
+                                                    setKbContent(item.content || '');
+                                                }}
+                                                title="Click to edit knowledge item"
+                                                className="truncate min-w-0 text-left hover:text-white"
+                                            >
+                                                {item.title}
+                                            </button>
                                             <button type="button" onClick={() => removeKnowledgeItem(item.id)} aria-label={`Remove ${item.title}`} className="text-slate-400 hover:text-rose-400 shrink-0 w-5 h-5 flex items-center justify-center rounded">×</button>
                                         </div>
                                     ))}

@@ -321,7 +321,7 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
     addKnowledgeItem: async (item) => {
         if (isApiAuthEnabled()) {
             const rawType = String(item.type || 'faq').toLowerCase();
-            const safeType = ['faq', 'document', 'product', 'policy'].includes(rawType) ? rawType : 'faq';
+            const safeType = ['faq', 'document', 'product', 'service', 'pricing', 'policy'].includes(rawType) ? rawType : 'faq';
             const res = await apiRequest('/ai-agent/knowledge', {
                 method: 'POST',
                 body: {
@@ -354,6 +354,77 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
         persistConfig(updated);
         set({ config: updated });
         return nextItem;
+    },
+
+    updateKnowledgeItem: async (kbId, updates) => {
+        const rawType = updates.type ? String(updates.type).toLowerCase() : undefined;
+        const safeType = rawType && ['faq', 'document', 'product', 'service', 'pricing', 'policy'].includes(rawType)
+            ? rawType
+            : undefined;
+        if (isApiAuthEnabled()) {
+            const res = await apiRequest(`/ai-agent/knowledge/${kbId}`, {
+                method: 'PATCH',
+                body: {
+                    ...(safeType ? { type: safeType } : {}),
+                    ...(updates.title !== undefined ? { title: String(updates.title).trim() } : {}),
+                    ...(updates.content !== undefined ? { content: String(updates.content).trim() } : {}),
+                },
+            });
+            const saved = res?.data;
+            set((state) => ({
+                config: {
+                    ...state.config,
+                    knowledgeBase: (state.config.knowledgeBase || []).map((k) => (k.id === kbId ? saved : k)),
+                },
+            }));
+            return saved;
+        }
+        const current = get().config;
+        const updated = {
+            ...current,
+            knowledgeBase: (current.knowledgeBase || []).map((k) =>
+                k.id === kbId
+                    ? {
+                          ...k,
+                          ...(updates.type !== undefined ? { type: updates.type } : {}),
+                          ...(updates.title !== undefined ? { title: String(updates.title).trim() } : {}),
+                          ...(updates.content !== undefined ? { content: String(updates.content).trim() } : {}),
+                          updatedAt: new Date().toISOString().split('T')[0],
+                      }
+                    : k
+            ),
+        };
+        persistConfig(updated);
+        set({ config: updated });
+        return updated.knowledgeBase.find((k) => k.id === kbId);
+    },
+
+    uploadKnowledgePdf: async ({ title, type = 'document', pdfBase64 }) => {
+        if (isApiAuthEnabled()) {
+            const rawType = String(type || 'document').toLowerCase();
+            const safeType = ['faq', 'document', 'product', 'service', 'pricing', 'policy'].includes(rawType) ? rawType : 'document';
+            const res = await apiRequest('/ai-agent/knowledge/pdf', {
+                method: 'POST',
+                body: {
+                    title: String(title || 'Uploaded PDF').trim(),
+                    type: safeType,
+                    pdfBase64,
+                },
+            });
+            const created = res?.data;
+            set((state) => ({
+                config: {
+                    ...state.config,
+                    knowledgeBase: [created, ...(state.config.knowledgeBase || [])],
+                },
+            }));
+            return created;
+        }
+        return get().addKnowledgeItem({
+            type: 'PDF',
+            title: String(title || 'Uploaded PDF').trim(),
+            content: 'Uploaded PDF knowledge source',
+        });
     },
 
     removeKnowledgeItem: async (kbId) => {
@@ -389,7 +460,11 @@ const useWhatsAppSalesAgentStore = create((set, get) => ({
                 ...(partial.fallbackProvider !== undefined ? { fallbackProvider: partial.fallbackProvider } : {}),
                 ...(partial.monthlySpendCapUsd !== undefined ? { monthlySpendCapUsd: Number(partial.monthlySpendCapUsd) } : {}),
                 ...(partial.businessGuidelines !== undefined ? { systemInstructions: partial.businessGuidelines } : {}),
-                settings: partial,
+                settings: {
+                    ...(current.tone ? { tone: current.tone } : {}),
+                    ...(partial.settings && typeof partial.settings === 'object' ? partial.settings : {}),
+                    ...partial,
+                },
             };
             await apiRequest('/ai-agent', {
                 method: 'PUT',

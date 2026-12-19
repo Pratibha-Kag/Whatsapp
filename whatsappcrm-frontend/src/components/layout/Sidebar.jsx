@@ -37,6 +37,12 @@ const Sidebar = () => {
             roles: ['SUPER_ADMIN']
         },
         {
+            path: '/external-integrations',
+            label: 'External Licenses',
+            icon: Layers,
+            roles: ['SUPER_ADMIN']
+        },
+        {
             path: '/contacts',
             label: 'Contacts',
             icon: UserSquare,

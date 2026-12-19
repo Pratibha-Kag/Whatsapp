@@ -2502,7 +2502,10 @@ const useAppStore = create((set, get) => {
                         : {}),
                     country: userData.country || 'Global',
                 });
-                const created = normalizeApiUser(res?.data);
+                if (!res?.data) {
+                    throw new Error('User creation failed: empty response from server');
+                }
+                const created = normalizeApiUser(res.data);
                 set((state) => ({ users: [created, ...state.users] }));
                 return created;
             }

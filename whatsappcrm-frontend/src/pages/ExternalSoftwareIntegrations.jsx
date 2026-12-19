@@ -34,6 +34,8 @@ import { apiRequest, isApiAuthEnabled } from '../services/api';
 import { buildDefaultIntegrationsForCustomer } from '../mock/mockData';
 import { toast } from '../components/ui/Toast';
 import ExternalConfigModal from '../components/integrations/ExternalConfigModal';
+import IntegrationLicensesPanel from '../components/integrations/IntegrationLicensesPanel';
+import ExternalDataDashboard from '../components/integrations/ExternalDataDashboard';
 
 const SOFTWARE_ICONS = {
     clinic: { icon: Stethoscope, style: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25' },
@@ -349,10 +351,17 @@ const ExternalSoftwareIntegrations = () => {
         apiMode ? '' : `sk_live_${activeCustomerId}_${Math.random().toString(36).substring(2, 10)}`
     );
     const [workspaceKeys, setWorkspaceKeys] = useState([]);
+    const [workspaceLicense, setWorkspaceLicense] = useState(null);
+    const [loadingLicense, setLoadingLicense] = useState(false);
+    const [licenseError, setLicenseError] = useState(null);
+    const [confirmKeyAction, setConfirmKeyAction] = useState(null); // { type: 'revoke' | 'regenerate', key }
+    const [keyActionLoading, setKeyActionLoading] = useState(false);
+    const [apiKeysError, setApiKeysError] = useState(null);
     const [ingestEndpointUrl, setIngestEndpointUrl] = useState(`${(import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000/api/v1').replace(/\/+$/, '')}/ingest/events`);
-    const externalContactsEndpointUrl = ingestEndpointUrl.replace(/\/ingest\/events$/, '/external/contacts');
+    const [externalContactsUrlState, setExternalContactsUrlState] = useState('');
+    const externalContactsEndpointUrl = externalContactsUrlState || ingestEndpointUrl.replace(/\/ingest\/events$/, '/external/contacts');
     const [apiLogs, setApiLogs] = useState([]);
-    const [sampleEventTab, setSampleEventTab] = useState('appointment.booked');
+    const [sampleEventTab, setSampleEventTab] = useState('contacts.push');
     const [isTestingInbound, setIsTestingInbound] = useState(false);
     const [isReconciling, setIsReconciling] = useState(false);
     const [isBackfilling, setIsBackfilling] = useState(false);
@@ -360,16 +369,36 @@ const ExternalSoftwareIntegrations = () => {
 
     const loadApiKeysAndLogs = async () => {
         if (!isApiAuthEnabled()) return;
-        const query = activeCustomerId && activeCustomerId !== 'All' && activeCustomerId !== 'platform'
+        const hasSpecificTenant = activeCustomerId && activeCustomerId !== 'All' && activeCustomerId !== 'platform';
+        if (isSuperAdmin && !hasSpecificTenant) {
+            setWorkspaceLicense(null);
+            setWorkspaceKeys([]);
+            setApiLogs([]);
+            setLicenseError(null);
+            setApiKeysError(null);
+            return;
+        }
+        const query = hasSpecificTenant
             ? `?customerId=${encodeURIComponent(activeCustomerId)}`
             : '';
+        setLoadingLicense(true);
+        setLicenseError(null);
+        setApiKeysError(null);
         try {
-            const [keysRes, logsRes] = await Promise.all([
+            const [licenseRes, keysRes, logsRes] = await Promise.all([
+                apiRequest(`/external-integrations/license${query}`).catch((err) => {
+                    setLicenseError(err?.message || 'Failed to load license status');
+                    return null;
+                }),
                 apiRequest(`/external-integrations/api-keys${query}`),
                 apiRequest(`/external-integrations/logs${query}`),
             ]);
+            if (licenseRes?.data) {
+                setWorkspaceLicense(licenseRes.data);
+            }
             const keysData = keysRes?.data;
             if (keysData?.ingestUrl) setIngestEndpointUrl(keysData.ingestUrl);
+            if (keysData?.externalContactsUrl) setExternalContactsUrlState(keysData.externalContactsUrl);
             if (Array.isArray(keysData?.keys)) setWorkspaceKeys(keysData.keys);
             if (Array.isArray(logsRes?.data)) {
                 setApiLogs(logsRes.data.map((l) => ({
@@ -386,12 +415,17 @@ const ExternalSoftwareIntegrations = () => {
                     timestamp: l.createdAt ? new Date(l.createdAt).toLocaleString() : '',
                 })));
             }
-        } catch {
-            // Non-fatal in case workspace has no keys yet
+        } catch (err) {
+            setApiKeysError(err?.message || 'Failed to load workspace API keys and logs');
+        } finally {
+            setLoadingLicense(false);
         }
     };
 
     useEffect(() => {
+        if (isApiAuthEnabled()) {
+            setApiKey('');
+        }
         loadApiKeysAndLogs();
     }, [activeCustomerId]);
 
@@ -493,15 +527,42 @@ const ExternalSoftwareIntegrations = () => {
     };
 
     const handleRevokeApiKey = async (keyId) => {
+        setKeyActionLoading(true);
         try {
             const query = activeCustomerId && activeCustomerId !== 'All' && activeCustomerId !== 'platform'
                 ? `?customerId=${encodeURIComponent(activeCustomerId)}`
                 : '';
             await apiRequest(`/external-integrations/api-keys/${keyId}${query}`, { method: 'DELETE' });
+            setConfirmKeyAction(null);
             await loadApiKeysAndLogs();
             toast.info('API key revoked.');
         } catch (err) {
             toast.error(err?.message || 'Failed to revoke key.');
+        } finally {
+            setKeyActionLoading(false);
+        }
+    };
+
+    const handleRegenerateApiKey = async (keyId) => {
+        setKeyActionLoading(true);
+        try {
+            const query = activeCustomerId && activeCustomerId !== 'All' && activeCustomerId !== 'platform'
+                ? `?customerId=${encodeURIComponent(activeCustomerId)}`
+                : '';
+            const res = await apiRequest(`/external-integrations/api-keys/${keyId}/regenerate${query}`, {
+                method: 'POST',
+            });
+            setConfirmKeyAction(null);
+            if (res?.data?.apiKey) {
+                setApiKey(res.data.apiKey);
+                if (res.data.ingestUrl) setIngestEndpointUrl(res.data.ingestUrl);
+                await loadApiKeysAndLogs();
+                toast.success('New API Key regenerated! Copy and store it securely now.');
+            }
+        } catch (err) {
+            toast.error(err?.message || 'Failed to regenerate key.');
+        } finally {
+            setKeyActionLoading(false);
         }
     };
 
@@ -741,7 +802,8 @@ const ExternalSoftwareIntegrations = () => {
                 </div>
             </div>
 
-            {/* ARCHITECTURE CONTROL PANEL: REST API, WEBHOOKS, RECONCILIATION & WRITE-BACK */}
+            {/* ARCHITECTURE CONTROL PANEL: REST API, WEBHOOKS, RECONCILIATION & WRITE-BACK (Workspace Admin / Demo) */}
+            {(!isSuperAdmin || !apiMode) && (
             <div className="bg-[#1C1F26] border border-[#2D333B] rounded-2xl sm:rounded-[20px] p-3.5 sm:p-5 space-y-3.5 sm:space-y-4 shadow-sm min-w-0">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-[#2D333B]/70 pb-3">
                     <div className="flex items-start sm:items-center gap-2 min-w-0">
@@ -758,6 +820,105 @@ const ExternalSoftwareIntegrations = () => {
                     </div>
                 </div>
 
+                {/* License Status Card (API Mode) */}
+                {apiMode && (
+                    <div className="bg-[#111318] border border-[#2D333B] rounded-xl p-3.5 sm:p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                                <ShieldCheck size={15} className="text-[#8B5CF6]" />
+                                <span className="text-xs font-bold uppercase tracking-wider text-white">Integration License Status</span>
+                            </div>
+                            {loadingLicense ? (
+                                <span className="text-[11px] text-slate-400 flex items-center gap-1.5">
+                                    <Loader2 size={12} className="animate-spin" />
+                                    Checking...
+                                </span>
+                            ) : (
+                                <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${
+                                    workspaceLicense?.isUsable
+                                        ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+                                        : workspaceLicense?.status === 'Revoked'
+                                            ? 'bg-rose-500/10 text-rose-400 border-rose-500/25'
+                                            : 'bg-amber-500/10 text-amber-400 border-amber-500/25'
+                                }`}>
+                                    {workspaceLicense?.assigned ? workspaceLicense.status : 'Not Assigned'}
+                                </span>
+                            )}
+                        </div>
+
+                        {licenseError ? (
+                            <p className="text-xs text-rose-300">{licenseError}</p>
+                        ) : workspaceLicense?.assigned ? (
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                                <div>
+                                    <span className="text-[10px] text-slate-500 uppercase block">Software</span>
+                                    <span className="font-bold text-slate-200">{workspaceLicense.softwareName || 'External Software'}</span>
+                                </div>
+                                <div>
+                                    <span className="text-[10px] text-slate-500 uppercase block">Assigned Date</span>
+                                    <span className="font-bold text-slate-200">
+                                        {workspaceLicense.createdAt ? new Date(workspaceLicense.createdAt).toLocaleDateString() : '—'}
+                                    </span>
+                                </div>
+                                <div>
+                                    <span className="text-[10px] text-slate-500 uppercase block">API Key Status</span>
+                                    <span className="font-bold text-slate-200">
+                                        {workspaceKeys.some((k) => !k.revokedAt) ? 'Active Key Issued' : 'No Active Key'}
+                                    </span>
+                                </div>
+                            </div>
+                        ) : null}
+
+                        {!loadingLicense && !workspaceLicense?.isUsable && !licenseError && (
+                            <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200 flex items-start gap-2">
+                                <AlertCircle size={14} className="shrink-0 mt-0.5 text-amber-400" />
+                                <span>
+                                    An active external integration license from Super Admin is required before generating API keys or pushing contacts to <code className="text-amber-100">/api/v1/external/contacts</code>.
+                                </span>
+                            </div>
+                        )}
+                        {apiKeysError && (
+                            <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-xs text-rose-300">
+                                {apiKeysError}
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {/* One-time Newly Generated API Key Banner */}
+                {apiMode && apiKey && (
+                    <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-emerald-300">
+                                New API Key Generated — Copy Now (Shown Once)
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => setApiKey('')}
+                                className="text-[11px] font-bold text-slate-300 hover:text-white"
+                            >
+                                Dismiss
+                            </button>
+                        </div>
+                        <p className="text-[11px] text-emerald-200/80">
+                            Store this key securely in your external software. For security, it will not be shown again after you leave or dismiss this banner.
+                        </p>
+                        <div className="flex items-center gap-2 bg-[#111318] p-2.5 rounded-lg border border-emerald-500/30">
+                            <code className="text-xs font-mono text-emerald-300 break-all flex-1">{apiKey}</code>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    navigator.clipboard.writeText(apiKey);
+                                    toast.success('API Key copied to clipboard');
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-200 text-xs font-bold hover:bg-emerald-500/30 shrink-0"
+                            >
+                                Copy Key
+                            </button>
+                        </div>
+                    </div>
+                )}
+
                 <div className={`grid grid-cols-1 md:grid-cols-2 ${apiMode ? '' : 'lg:grid-cols-4'} gap-3 sm:gap-4 min-w-0`}>
                     {/* Scoped API Key */}
                     <div className="bg-[#111318] p-3 sm:p-3.5 rounded-xl border border-[#2D333B] space-y-2 min-w-0">
@@ -765,8 +926,9 @@ const ExternalSoftwareIntegrations = () => {
                             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Workspace API Key</span>
                             <button
                                 type="button"
+                                disabled={apiMode && !workspaceLicense?.isUsable}
                                 onClick={handleRotateApiKey}
-                                className="text-[11px] font-bold text-[#0085F5] hover:underline shrink-0 py-0.5"
+                                className="text-[11px] font-bold text-[#0085F5] hover:underline shrink-0 py-0.5 disabled:opacity-40 disabled:no-underline"
                             >
                                 {apiMode ? 'Generate Key' : 'Rotate Key'}
                             </button>
@@ -927,28 +1089,67 @@ const ExternalSoftwareIntegrations = () => {
 {`curl -X POST "${sampleEventTab === 'contacts.push' ? externalContactsEndpointUrl : ingestEndpointUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "X-API-Key: ${apiKey || '<YOUR_WCRM_LIVE_API_KEY>'}" \\\n  -d '${JSON.stringify(samplePayloads[sampleEventTab])}'`}
                             </pre>
                             {isApiAuthEnabled() && workspaceKeys.length > 0 && (
-                                <div className="p-2.5 rounded-xl bg-[#16181D] border border-[#2D333B] space-y-1.5">
+                                <div className="p-2.5 rounded-xl bg-[#16181D] border border-[#2D333B] space-y-2">
                                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Issued Workspace Keys</p>
-                                    {workspaceKeys.slice(0, 4).map((k) => (
-                                        <div key={k.id} className="flex items-center justify-between text-[11px] gap-2">
-                                            <span className="font-mono text-slate-200 truncate">{k.keyPrefix}••• ({k.name})</span>
-                                            {k.revokedAt ? (
-                                                <span className="text-rose-400 text-[10px] font-bold">Revoked</span>
-                                            ) : (
-                                                <button type="button" onClick={() => handleRevokeApiKey(k.id)} className="text-rose-400 hover:underline text-[10px] font-bold">
-                                                    Revoke
+                                    {workspaceKeys.map((k) => (
+                                        <div key={k.id} className="flex flex-wrap items-center justify-between text-[11px] gap-2 py-1 border-b border-[#2D333B]/50 last:border-b-0">
+                                            <div className="min-w-0">
+                                                <div className="font-mono text-slate-200 truncate">
+                                                    {k.keyPrefix}••• <span className="font-sans text-slate-400">({k.name})</span>
+                                                </div>
+                                                <div className="text-[10px] text-slate-500">
+                                                    Created {k.createdAt ? new Date(k.createdAt).toLocaleDateString() : '—'}
+                                                    {k.lastUsedAt ? ` • Last used ${new Date(k.lastUsedAt).toLocaleDateString()}` : ''}
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-2 shrink-0">
+                                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                                    k.revokedAt
+                                                        ? 'bg-rose-500/10 text-rose-400 border-rose-500/20'
+                                                        : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                                }`}>
+                                                    {k.revokedAt ? 'Revoked' : 'Active'}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setConfirmKeyAction({ type: 'regenerate', key: k })}
+                                                    className="text-sky-400 hover:underline text-[10px] font-bold"
+                                                >
+                                                    Regenerate
                                                 </button>
-                                            )}
+                                                {!k.revokedAt && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setConfirmKeyAction({ type: 'revoke', key: k })}
+                                                        className="text-rose-400 hover:underline text-[10px] font-bold"
+                                                    >
+                                                        Revoke
+                                                    </button>
+                                                )}
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
                             )}
+
+                            {/* External Software Connection Instructions */}
+                            <div className="p-3 rounded-xl bg-[#16181D] border border-[#2D333B] space-y-1.5 text-[11px] text-slate-300">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-white">External Software Connection Guide</p>
+                                <p>1. Set request method &amp; URL to <code className="text-emerald-300">POST {externalContactsEndpointUrl}</code>.</p>
+                                <p>2. Add header <code className="text-indigo-300">X-API-Key: &lt;YOUR_GENERATED_KEY&gt;</code> and <code className="text-indigo-300">Content-Type: application/json</code>.</p>
+                                <p>3. Required fields per contact: <code className="text-white">name</code> and <code className="text-white">phone</code> (max 500 contacts/batch).</p>
+                                <p className="text-[10px] text-slate-400">
+                                    Optional fields: <code>email</code>, <code>organization</code>, <code>label</code>, <code>source</code>, <code>externalId</code>, <code>dateOfBirth</code>, <code>description</code>, <code>preferredLanguage</code>, <code>timezone</code>, <code>address</code>, plus nested arrays <code>appointments</code>, <code>memberships</code>, <code>payments</code>.
+                                </p>
+                            </div>
                         </div>
                     </div>
                 </div>
             </div>
+            )}
 
             {/* Related Existing Screens Note (Non-duplicating) */}
+            {!isSuperAdmin && (
             <div className="p-3 sm:p-3.5 rounded-2xl bg-[#16181D] border border-[#2D333B] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-400 min-w-0">
                 <span className="leading-relaxed break-words">
                     Note: WhatsApp / Social channels remain in <Link to={`/${rolePath}/integrations`} className="text-indigo-300 hover:underline font-semibold">Integrations</Link>, and Ad/Web lead forms remain in <Link to={`/${rolePath}/lead-sources`} className="text-indigo-300 hover:underline font-semibold">Lead Sources</Link>.
@@ -957,8 +1158,20 @@ const ExternalSoftwareIntegrations = () => {
                     <span className="text-[11px] text-slate-500 shrink-0">Unconfirmed software names clearly labeled as Demo.</span>
                 )}
             </div>
+            )}
 
-            {/* Super Admin Customer-Wise Overview Matrix */}
+            {/* Super Admin Integration License Management & Customer-Wise Overview Matrix */}
+            {isSuperAdmin && apiMode && (
+                <IntegrationLicensesPanel
+                    customers={customers}
+                    activeCustomerId={activeCustomerId}
+                    onSelectCustomer={(id) => setSelectedCustomerId(id)}
+                    onLicenseChanged={(id) => {
+                        if (id === activeCustomerId) loadApiKeysAndLogs();
+                    }}
+                />
+            )}
+
             {isSuperAdmin && (
                 <div className="bg-[#1C1F26] border border-[#2D333B] rounded-[20px] p-4 sm:p-5 space-y-3">
                     <div className="flex items-center justify-between">
@@ -1160,9 +1373,17 @@ const ExternalSoftwareIntegrations = () => {
                 })}
             </div>
 
-            {/* Data Sync Preview + Activity & Error Logs */}
+            {apiMode && !isSuperAdmin && (
+                <ExternalDataDashboard
+                    activeCustomerId={activeCustomerId}
+                    activeCustomerName={activeCustomer?.companyName}
+                />
+            )}
+
+            {/* Data Sync Preview (Demo mode only) + Activity & Error Logs */}
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-6">
                 {/* Dummy Data Sync Preview */}
+                {!apiMode && (
                 <div className="xl:col-span-5 bg-[#1C1F26] rounded-2xl sm:rounded-[20px] border border-[#2D333B] overflow-hidden flex flex-col min-w-0 w-full">
                     <div className="p-[clamp(0.875rem,0.75rem+0.5vw,1.25rem)] border-b border-[#2D333B] bg-[#16181D] space-y-3">
                         <div className="min-w-0">
@@ -1238,9 +1459,10 @@ const ExternalSoftwareIntegrations = () => {
                         )}
                     </div>
                 </div>
+                )}
 
                 {/* Activity & Error Logs with Retry */}
-                <div className="xl:col-span-7 bg-[#1C1F26] rounded-2xl sm:rounded-[20px] border border-[#2D333B] overflow-hidden flex flex-col min-w-0">
+                <div className={`${apiMode ? 'xl:col-span-12' : 'xl:col-span-7'} bg-[#1C1F26] rounded-2xl sm:rounded-[20px] border border-[#2D333B] overflow-hidden flex flex-col min-w-0`}>
                     <div className="p-3.5 sm:p-5 border-b border-[#2D333B]/70 bg-[#16181D] space-y-3">
                         <div className="flex items-start justify-between gap-2.5">
                             <div className="min-w-0 flex-1">
@@ -1415,6 +1637,50 @@ const ExternalSoftwareIntegrations = () => {
                     </div>
                 </div>
             </div>
+
+            {confirmKeyAction && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+                    <div className="w-full max-w-sm bg-[#1C1F26] border border-[#2D333B] rounded-2xl p-5 space-y-4 shadow-2xl text-xs">
+                        <h3 className="text-sm font-bold text-white">
+                            {confirmKeyAction.type === 'revoke' ? 'Revoke API Key?' : 'Regenerate API Key?'}
+                        </h3>
+                        <p className="text-slate-300 leading-relaxed">
+                            {confirmKeyAction.type === 'revoke'
+                                ? `Revoking key "${confirmKeyAction.key.name}" (${confirmKeyAction.key.keyPrefix}•••) will immediately stop external software requests using this key.`
+                                : `Regenerating "${confirmKeyAction.key.name}" (${confirmKeyAction.key.keyPrefix}•••) will revoke the old key and issue a new key shown only once.`}
+                        </p>
+                        <div className="flex gap-2.5">
+                            <button
+                                type="button"
+                                onClick={() => setConfirmKeyAction(null)}
+                                className="flex-1 min-h-[40px] rounded-xl bg-[#111318] border border-[#2D333B] font-bold text-slate-300"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                disabled={keyActionLoading}
+                                onClick={() =>
+                                    confirmKeyAction.type === 'revoke'
+                                        ? handleRevokeApiKey(confirmKeyAction.key.id)
+                                        : handleRegenerateApiKey(confirmKeyAction.key.id)
+                                }
+                                className={`flex-1 min-h-[40px] rounded-xl font-bold text-white disabled:opacity-60 ${
+                                    confirmKeyAction.type === 'revoke'
+                                        ? 'bg-rose-600 hover:bg-rose-500'
+                                        : 'bg-[#0085F5] hover:bg-[#0070D0]'
+                                }`}
+                            >
+                                {keyActionLoading
+                                    ? 'Processing...'
+                                    : confirmKeyAction.type === 'revoke'
+                                        ? 'Confirm Revoke'
+                                        : 'Confirm Regenerate'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

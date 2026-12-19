@@ -118,6 +118,8 @@ const Users = () => {
 
     const activeCustomerId = resolveScopedCustomerId(role, selectedAccount, 'cust-001', user);
 
+    const defaultWorkspaceId = isSuperAdmin ? (customers?.[0]?.id || '') : activeCustomerId;
+
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
     const [editingUser, setEditingUser] = useState(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -126,7 +128,7 @@ const Users = () => {
         email: '',
         password: '',
         role: 'AGENT',
-        customerId: activeCustomerId,
+        customerId: defaultWorkspaceId,
     });
 
     const getWorkspaceName = (accountId) => {
@@ -137,12 +139,22 @@ const Users = () => {
 
     const handleAddSubmit = async (e) => {
         e.preventDefault();
-        setIsSubmitting(true);
-        const assignedRole = isCustomerAdmin ? 'AGENT' : (formData.role === 'ADMIN' ? 'ADMIN' : 'AGENT');
+        const assignedRole = isCustomerAdmin
+            ? 'AGENT'
+            : (['ADMIN', 'CUSTOMER_ADMIN'].includes(formData.role) ? formData.role : 'AGENT');
         const assignedCustomerId = isCustomerAdmin
             ? activeCustomerId
-            : (formData.customerId || activeCustomerId);
+            : (formData.customerId || customers?.[0]?.id || '');
 
+        if (
+            isSuperAdmin &&
+            (!assignedCustomerId || assignedCustomerId === 'cust-001' || assignedCustomerId === 'platform')
+        ) {
+            toast.error('Please select a valid Customer Workspace.');
+            return;
+        }
+
+        setIsSubmitting(true);
         try {
             if (editingUser) {
                 await updateUserRecord(editingUser.id, {
@@ -162,6 +174,9 @@ const Users = () => {
                     country: 'Global',
                     customerId: assignedCustomerId,
                 });
+                if (isApiAuthEnabled()) {
+                    await fetchUsers();
+                }
                 toast.success(isCustomerAdmin ? 'Agent added to workspace!' : 'User added successfully!');
             }
 
@@ -172,7 +187,7 @@ const Users = () => {
                 email: '',
                 password: '',
                 role: 'AGENT',
-                customerId: activeCustomerId,
+                customerId: defaultWorkspaceId,
             });
         } catch (err) {
             toast.error(err?.message || 'Failed to save user.');
@@ -230,8 +245,8 @@ const Users = () => {
                                 name: '',
                                 email: '',
                                 password: '',
-                                role: 'AGENT',
-                                customerId: activeCustomerId,
+                                role: isSuperAdmin ? 'CUSTOMER_ADMIN' : 'AGENT',
+                                customerId: defaultWorkspaceId,
                             });
                             setIsAddModalOpen(true);
                         }}
@@ -534,7 +549,9 @@ const Users = () => {
                                 </div>
                                 {!editingUser && (
                                     <div>
-                                        <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-2">Initial Password (Demo)</label>
+                                        <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block mb-2">
+                                            {isApiAuthEnabled() ? 'Initial Password' : 'Initial Password (Demo)'}
+                                        </label>
                                         <input
                                             type="password"
                                             required
@@ -572,7 +589,7 @@ const Users = () => {
                                             isCustomerAdmin
                                                 ? [{ value: 'AGENT', label: 'Agent' }]
                                                 : [
-                                                      { value: 'ADMIN', label: 'Customer Admin' },
+                                                      { value: 'CUSTOMER_ADMIN', label: 'Customer Admin' },
                                                       { value: 'AGENT', label: 'Agent' },
                                                   ]
                                         }
