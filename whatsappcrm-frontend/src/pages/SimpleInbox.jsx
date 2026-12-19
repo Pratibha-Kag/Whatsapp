@@ -184,7 +184,17 @@ const SimpleInbox = () => {
         }
     }, [searchParams, leads, openOrCreateConversationForLead]);
 
-    const selectedConv = scopedConversations.find(c => c.id === selectedConvId) || scopedConversations[0] || null;
+    const channelScopedConversations = scopedConversations.filter((conv) => {
+        const convChannel = (conv.channel || 'WhatsApp').toLowerCase();
+        if (selectedChannel === 'telegram') return convChannel === 'telegram';
+        return convChannel !== 'telegram';
+    });
+
+    const selectedConv =
+        channelScopedConversations.find(c => c.id === selectedConvId) ||
+        channelScopedConversations[0] ||
+        null;
+    const isTelegramConv = (selectedConv?.channel || '').toLowerCase() === 'telegram';
     const messages = selectedConv ? (messagesStore[selectedConv.id] || []) : [];
 
     const workspaceAgents = (users || []).filter((u) =>
@@ -609,10 +619,14 @@ const SimpleInbox = () => {
                                                             alt={conv.lead_name}
                                                             className="h-10 w-10 rounded-full object-cover border border-white/90 lg:border-slate-700"
                                                         />
-                                                        <div className="absolute -bottom-1 -right-1 bg-[#25D366] text-white rounded-full p-0.5 shadow-sm">
-                                                            <svg viewBox="0 0 24 24" width="11" height="11" stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round">
-                                                                <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
-                                                            </svg>
+                                                        <div className={`absolute -bottom-1 -right-1 text-white rounded-full p-0.5 shadow-sm ${(conv.channel || '').toLowerCase() === 'telegram' ? 'bg-[#0088cc]' : 'bg-[#25D366]'}`}>
+                                                            {(conv.channel || '').toLowerCase() === 'telegram' ? (
+                                                                <Send size={10} />
+                                                            ) : (
+                                                                <svg viewBox="0 0 24 24" width="11" height="11" stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round">
+                                                                    <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+                                                                </svg>
+                                                            )}
                                                         </div>
                                                     </div>
 
@@ -722,11 +736,18 @@ const SimpleInbox = () => {
                                                     <span className="inline-block text-[10px] font-bold bg-[#8B5CF6]/15 text-[#A855F7] px-1.5 sm:px-2 py-0.5 rounded-md border border-[#8B5CF6]/30 truncate max-w-[115px] sm:max-w-[140px] shrink-0">
                                                         {selectedConv.tag || 'Lead'}
                                                     </span>
-                                                    {/* Dynamic 24-hour Customer Window Countdown Timer Badge (Desktop) */}
-                                                    <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/25 whitespace-nowrap">
-                                                        <Clock size={11} className="text-amber-400" />
-                                                        <span>{getWindowRemainingLabel(selectedConv)}</span>
-                                                    </div>
+                                                    {/* Dynamic 24-hour Customer Window Countdown Timer Badge (WhatsApp only) */}
+                                                    {isTelegramConv ? (
+                                                        <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/10 text-sky-300 border border-sky-500/25 whitespace-nowrap">
+                                                            <Send size={10} className="text-sky-400" />
+                                                            <span>Telegram Bot API</span>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/25 whitespace-nowrap">
+                                                            <Clock size={11} className="text-amber-400" />
+                                                            <span>{getWindowRemainingLabel(selectedConv)}</span>
+                                                        </div>
+                                                    )}
                                                 </div>
                                                 <div className="text-[11px] sm:text-xs text-slate-400 font-mono flex items-center gap-1.5 sm:gap-2 sm:flex-wrap mt-0.5 min-w-0">
                                                     <span className="truncate">{selectedConv.lead_phone}</span>
@@ -735,18 +756,20 @@ const SimpleInbox = () => {
                                                         <span className="sm:hidden">Online</span>
                                                         <span className="hidden sm:inline">{selectedConv.channel || 'WhatsApp'} Online</span>
                                                     </span>
-                                                    {/* Mobile Compact 24h Window Pill */}
-                                                    <div
-                                                        title={getWindowRemainingLabel(selectedConv)}
-                                                        className="sm:hidden inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-sans font-bold bg-amber-500/10 text-amber-700 border border-amber-500/25 whitespace-nowrap shrink-0 ml-auto max-w-[115px]"
-                                                    >
-                                                        <Clock size={10} className="text-amber-500 shrink-0" />
-                                                        <span className="truncate">
-                                                            {getWindowRemainingLabel(selectedConv)
-                                                                .replace('24h Window Expired (Template Only)', '24h Expired')
-                                                                .replace('24h Window: ', '')}
-                                                        </span>
-                                                    </div>
+                                                    {/* Mobile Compact 24h Window Pill (WhatsApp only) */}
+                                                    {!isTelegramConv && (
+                                                        <div
+                                                            title={getWindowRemainingLabel(selectedConv)}
+                                                            className="sm:hidden inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-sans font-bold bg-amber-500/10 text-amber-700 border border-amber-500/25 whitespace-nowrap shrink-0 ml-auto max-w-[115px]"
+                                                        >
+                                                            <Clock size={10} className="text-amber-500 shrink-0" />
+                                                            <span className="truncate">
+                                                                {getWindowRemainingLabel(selectedConv)
+                                                                    .replace('24h Window Expired (Template Only)', '24h Expired')
+                                                                    .replace('24h Window: ', '')}
+                                                            </span>
+                                                        </div>
+                                                    )}
                                                     {!isAgent && (
                                                         <select
                                                             aria-label="Assign conversation to agent"
